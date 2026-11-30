@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /$
+Disallow: /api/
+Disallow: /dossier
+Disallow: /evidence
+Disallow: /review
+Disallow: /export
+Disallow: /usage
+Disallow: /brief/
