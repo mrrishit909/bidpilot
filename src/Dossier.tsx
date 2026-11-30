@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { ApiError, api, fmtDate, fmtDue, fmtStamp, newKey, useApi, useMedia, versionName, type Job, type NoticeVersion, type Requirement } from "./api";
 import { diffWords, runs } from "./diff";
 import { Failure, navigate, useApp } from "./main";
+import { Upload } from "./Pilot";
 
 type Notices = { opportunities: Op[]; awards: Op[]; refresh: { source: string; last_ok_at: string | null; last_attempt_at: string | null; last_error: string | null }[] };
 type Op = { external_id: string; version: number; title: string; agency: string | null; posted_date: string | null; response_due: string | null; response_due_tz: string | null; response_due_has_time: number; version_count: number; document_count: number; amendment_number: string | null };
@@ -15,7 +16,8 @@ const CHG: Record<string, string> = { changed: "Changed", new: "New", deleted: "
 const EV: Record<string, string> = { supported: "Supported", gap: "Gap", unassigned: "Unassigned", not_assessed: "Not assessed", deleted: "Not needed" };
 const CLASS: Record<string, string> = { mandatory: "Mandatory", optional: "Optional", uncertain: "Uncertain" };
 const ASSESS: Record<string, string> = { supports: "Supports the requirement", partial: "Partly supports it", does_not_support: "Does not support it", gap: "No evidence on file" };
-const FAIL: Record<string, string> = { no_key: "No API key is configured, so no live analysis ran.", timeout: "The analysis timed out. No result was saved.", refusal: "The model declined the request. No result was saved.",
+const FAIL: Record<string, string> = { stale_prices: "The pinned price table is too old and must be rechecked before any paid call.", provider_error: "The provider returned an error. No result was saved.",
+  ledger_unavailable: "The spend ledger could not be reached, so nothing was sent.", prompt_too_large: "The document is too long for one analysis call.", no_key: "No API key is configured, so no live analysis ran.", timeout: "The analysis timed out. No result was saved.", refusal: "The model declined the request. No result was saved.",
   truncated: "The model's answer was cut off. No result was saved.", malformed: "The model's answer did not match the expected format. No result was saved.", cap_reached: "The spending cap has been reached.",
   kill_switch: "Paid analysis is switched off.", no_recording: "No recorded example exists for this version.", no_pages: "This version has no stored page text to analyze." };
 const title = (r: Requirement) => r.reviewer_edit ?? r.obligation;
@@ -139,8 +141,9 @@ export function Dossier({ url }: { url: URL }) {
     if (wasActive.current && job) {
       wasActive.current = false;
       void reqs.reload(); void audit.reload();
-      const res = job.result ? JSON.parse(job.result) as { inserted: number; unverified: number; unreadable?: number } : null;
-      const m = job.status === "reviewable" && res ? `Recorded analysis finished: ${res.inserted} obligations drafted, ${res.unverified} with a passage that could not be verified${res.unreadable ? `, ${res.unreadable} page that could not be read` : ""}.`
+      const res = job.result ? JSON.parse(job.result) as { inserted: number; unverified: number; unreadable?: number; matching: { proposed: number; downgraded: number } | null; matching_error: string | null } : null;
+      const m = job.status === "reviewable" && res ? `${job.mode === "recorded" ? "Recorded analysis" : "Live analysis"} finished: ${res.inserted} obligations drafted, ${res.unverified} with a passage that could not be verified${res.unreadable ? `, ${res.unreadable} page that could not be read` : ""}.`
+          + (res.matching ? ` ${res.matching.proposed} evidence matches proposed${res.matching.downgraded ? `, ${res.matching.downgraded} claim of support refused because its evidence quote was not found` : ""}.` : ` Evidence matching did not run: ${FAIL[res.matching_error ?? ""] ?? "the provider returned an error."}`)
         : job.status === "cancelled" ? "Analysis cancelled. Nothing was saved." : `Analysis failed. ${FAIL[job.error ?? ""] ?? "The provider returned an error. No result was saved."}`;
       setJobMsg(m); say(m);
     }
@@ -162,8 +165,17 @@ export function Dossier({ url }: { url: URL }) {
 
   if (notices.error) return <Failure error={notices.error} retry={notices.reload} />;
   if (detail.error) return <Failure error={detail.error} retry={detail.reload} />;
+  const pilot = session!.workspace.kind === "pilot", live = session!.live;
+  const uploaded = (id: string) => { void notices.reload(); void detail.reload(); void reqs.reload(); setParam("notice", id, false); };
+  // The public sample is the recorded example. Opening it from a pilot workspace replaces the pilot session, so the control says so.
+  const openSample = async () => { await api("/api/demo/start", "POST", {}); location.assign("/dossier?v=2"); };
   if (!detail.data || !version) {
-    if (notices.data && !noticeId) return <div className="wrap"><div className="state"><h1 tabIndex={-1}>No opportunities yet</h1><p>This workspace has no notices. Reset the sample to restore the synthetic case.</p></div></div>;
+    if (notices.data && !noticeId) return (
+      <div className="wrap"><div className="state">
+        <h1 tabIndex={-1}>No solicitations yet</h1>
+        {pilot ? <><p>Upload the solicitation you are deciding on. BidPilot stores its page text, and you can then run an analysis.</p>{canEdit ? <Upload noticeId={null} noticeLabel={null} onDone={uploaded} /> : <p className="why">Readers cannot upload.</p>}</>
+          : <p>This workspace has no notices. Reset the sample to restore the synthetic case.</p>}
+      </div></div>);
     return <div className="wrap"><p className="state loading" aria-busy="true">Loading the dossier</p></div>;
   }
   const d = detail.data, vName = versionName(version), isCur = version.is_current === 1;
@@ -209,7 +221,7 @@ export function Dossier({ url }: { url: URL }) {
             <div className="chips" role="group" aria-label="Filter by change">
               {["", "changed", "new", "deleted", "unchanged"].map((v) => (
                 <button key={v} className="chip" aria-pressed={chg === v} onClick={() => { setChg(v); say(`${rows.filter((r) => (!v || r.change === v) && (!evf || r.status === evf)).length} of ${rows.length} obligations shown.`); }}>
-                  {v ? CHG[v] : "All"}<i>{v ? rows.filter((r) => r.change === v).length : rows.length}</i></button>
+                  {v ? CHG[v] : "All"}{reqs.data && <i>{v ? rows.filter((r) => r.change === v).length : rows.length}</i>}</button>
               ))}
             </div>
             <label>Evidence
@@ -223,22 +235,26 @@ export function Dossier({ url }: { url: URL }) {
         {!isCur && <div className="panel old"><p><b>You are viewing {vName}, a superseded version.</b> {version.amendment_summary ?? "This is the solicitation as first issued."} The current version is {current ? versionName(current) : "not loaded"}.</p></div>}
         {isCur && version.amendment_summary && <p className="note amd-note">{vName}: {version.amendment_summary}</p>}
 
-        {(version.recorded_available || job) && (
+        {(version.recorded_available || job || pilot) && (
           <div className="panel">
-            <p><b>Analysis of {vName}.</b> {session!.analysis_mode === "recorded" ? "This workspace replays a recorded example through the same passage checks a live result would get. No model is called." : "Live analysis is on."}</p>
+            <p><b>Analysis of {vName}.</b> {!pilot ? "This workspace replays a recorded example through the same passage and evidence checks a live result would get. No model is called."
+              : live.available ? "Live analysis calls the Claude API once to list obligations and once to compare them with your evidence. Every quote is then checked against the stored text."
+              : live.message}</p>
             <div className="row">
               {active
                 ? <><span className="loading" aria-busy="true">Analysis {job!.status}</span><button className="btn quiet" onClick={() => void cancel()} disabled={!canEdit}>Cancel</button></>
+                : pilot ? <button className="btn" onClick={() => void analyze()} disabled={!canEdit || !live.available}>{job ? "Run the live analysis again" : "Run the live analysis"}</button>
                 : <button className="btn" onClick={() => void analyze()} disabled={!canEdit || !version.recorded_available}>{job ? "Run the recorded analysis again" : "Run the recorded analysis"}</button>}
+              {pilot && !live.available && <button className="btn quiet" onClick={() => void openSample()}>Open the recorded example instead (leaves this pilot workspace)</button>}
               {!canEdit && <span className="why">Readers cannot start an analysis.</span>}
-              {job && !active && <span className="note">Last run: {job.status}{job.mode === "recorded" ? ", recorded example" : ""}, {fmtStamp(job.updated_at)}</span>}
+              {job && !active && <span className="note">Last run: {job.status}{job.status === "failed" ? `: ${FAIL[job.error ?? ""] ?? job.error}` : ""}{job.mode === "recorded" ? ", recorded example" : ", live"}, {fmtStamp(job.updated_at)}</span>}
             </div>
             <p className="stat" role="status">{jobMsg}</p>
           </div>
         )}
 
         {unread.map((u) => <UnreadPage key={`${u.document_id}/${u.page_no}`} u={u} />)}
-        <p className="count">{shown.length} of {rows.length} obligations shown · {unowned} with no owner{recorded && !phone ? " · Recorded example, not a live analysis" : ""}</p>
+        <p className="count">{!reqs.data ? "\u00a0" : <>{shown.length} of {rows.length} obligations shown · {unowned} with no owner{recorded && !phone ? " · Recorded example, not a live analysis" : ""}</>}</p>
 
         {reqs.error ? <Failure error={reqs.error} retry={reqs.reload} />
           : reqs.loading && !reqs.data ? <p className="state loading" aria-busy="true">Loading obligations</p>
@@ -279,6 +295,7 @@ export function Dossier({ url }: { url: URL }) {
         <details className="log">
           <summary>Opportunities, past awards and source freshness</summary>
           {notices.data && <>
+            {pilot && canEdit && <><h3>Upload</h3><Upload noticeId={d.id} noticeLabel={`${d.id}, ${version.title}`} onDone={uploaded} /></>}
             <h3>Current opportunities</h3>
             <ol>{notices.data.opportunities.map((o) => (
               <li key={o.external_id}><button className="btn quiet" aria-pressed={o.external_id === d.id} onClick={() => setParam("notice", o.external_id, false)}>{o.external_id}</button> {o.title}. Due {fmtDue(o.response_due, o.response_due_tz, o.response_due_has_time)}. {o.version_count} version{o.version_count === 1 ? "" : "s"}, {o.document_count} document{o.document_count === 1 ? "" : "s"}.</li>
@@ -334,14 +351,15 @@ function UnreadPage({ u }: { u: Detail["unreadable_pages"][number] }) {
 function PageText({ text, span, gone }: { text: string; span: { start: number; end: number } | null; gone: boolean }) {
   const out: ReactNode[] = [];
   let at = 0;
-  text.split("\n\n").forEach((para, i) => {
+  const paras = text.split("\n\n"), solo = paras.length === 1;   // uploaded text has no blank-line structure: shown as read, line breaks kept
+  paras.forEach((para, i) => {
     const start = text.indexOf(para, at), end = start + para.length;
     at = end;
-    if (i === 0) return void out.push(<h3 key={i}>{para}</h3>);
-    const num = /^\S+/.exec(para)![0];
+    if (i === 0 && !solo) return void out.push(<h3 key={i}>{para}</h3>);
+    const num = solo ? "" : /^\S+/.exec(para)?.[0] ?? "";
     const body = (from: number, to: number) => text.slice(Math.max(from, start + num.length), Math.max(to, start + num.length));
     const hit = span && span.start < end && span.end > start ? span : null;
-    out.push(<p key={i}><b>{num}</b>{hit
+    out.push(<p key={i} className={solo ? "pre" : undefined}>{num && <b>{num}</b>}{hit
       ? <>{body(start, hit.start)}<mark className={gone ? "gone" : undefined} data-hit>{text.slice(Math.max(hit.start, start), Math.min(hit.end, end))}</mark>{body(hit.end, end)}</>
       : body(start, end)}</p>);
   });
@@ -411,10 +429,12 @@ function Viewer({ r, versions, rowCurrent, busy, stat, name, onAssign, onReview,
         <dt>Responsible</dt><dd>{r.responsible_party === "Contractor" ? "Contractor, after award" : r.responsible_party === "Offeror" ? "Offeror, in the offer" : r.responsible_party ?? "Not stated"}</dd>
         <dt>Deadline</dt><dd>{r.deadline ?? "No date stated"}{r.supersedes && r.supersedes.deadline && r.supersedes.deadline !== r.deadline ? <> <del>{r.supersedes.deadline}</del></> : null}</dd>
         <dt>Evidence</dt><dd>{m ? <><b>{EV[r.status]}{r.status === "gap" ? `, owner ${name(m.assigned_to)}` : ""}.</b> {m.evidence_title ? `${m.evidence_title}${m.evidence_holder ? ` (${m.evidence_holder})` : ""}: ` : ""}{ASSESS[m.assessment]}. {m.rationale}
+          {m.evidence_quote && <> Quoted from the item{m.evidence_quote_verified ? "" : " (NOT found in the item)"}: "{m.evidence_quote}"</>}
+          {m.decided_by_rule && <> <span className="tag">Set by rule</span></>}
           {m.expired_before_due && <> <b>Expired {m.evidence_valid_to}, before the offer is due.</b></>}</> : r.change === "deleted" ? "Deleted by the amendment. No evidence is needed." : "Not assessed. No evidence match has been drafted for this row."}</dd>
         {m && <><dt>Review</dt><dd>{m.review_status === "approved" ? (r.approved_fact ? `Approved by ${name(m.reviewed_by)}. Exported as an approved fact.` : `Marked approved by ${name(m.reviewed_by)}, but it no longer qualifies: ${r.approval_blocked}`)
           : m.review_status === "rejected" ? `Rejected by ${name(m.reviewed_by)}. Exported as an open gap.` : r.approvable ? "Proposed. Waiting for a reviewer. Exported as an open gap until approved." : "Open gap."}</dd></>}
-        <dt>Drafted by</dt><dd>{r.provenance.recorded ? `${session!.recorded_label}. ` : ""}{r.provenance.model} · {r.provenance.prompt_version} · run {r.provenance.run_id}</dd>
+        <dt>Drafted by</dt><dd>{r.provenance.recorded ? `${session!.recorded_label}. ` : "Live analysis. "}{r.provenance.model} · {r.provenance.prompt_version} · run {r.provenance.run_id}</dd>
       </dl>
 
       <p className={"stat" + (stat.bad ? " bad" : "")} role="status">{local || stat.msg}</p>

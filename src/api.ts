@@ -50,7 +50,7 @@ export function useMedia(q: string): boolean {
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
 
 export type Member = { id: string; display_name: string; role: "owner" | "reviewer" | "reader" };
-export type SessionInfo = { workspace: { id: string; kind: string; name: string; expires_at: string | null }; member: Member; members: Member[]; analysis_mode: "recorded" | "live"; recorded_label: string };
+export type SessionInfo = { workspace: { id: string; kind: string; name: string; expires_at: string | null }; member: Member; members: Member[]; analysis_mode: "recorded" | "live"; recorded_label: string; live: { available: boolean; reason: string | null; message: string | null } };
 export type NoticeVersion = { version: number; title: string; agency: string | null; solicitation_number: string | null; amendment_number: string | null; amendment_summary: string | null;
   posted_date: string | null; response_due: string | null; response_due_tz: string | null; response_due_has_time: number; is_current: number; requirement_count: number; recorded_available: boolean; fetched_at: string; source: string };
 

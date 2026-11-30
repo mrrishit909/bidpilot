@@ -5,7 +5,8 @@ import "./styles.css";
 import { ApiError, api, useApi, useMedia, type SessionInfo } from "./api";
 import { Landing } from "./Landing";
 import { Dossier } from "./Dossier";
-import { Brief, Evidence, ExportPage, NotFound, Review, Usage } from "./Pages";
+import { Brief, Evidence, ExportPage, NotFound, Review, Shared, Usage } from "./Pages";
+import { Login, Pricing } from "./Pilot";
 
 /* ---------- routing ---------- */
 const listen = (f: () => void) => { addEventListener("popstate", f); return () => removeEventListener("popstate", f); };
@@ -27,7 +28,9 @@ export const useApp = () => useContext(AppCtx);
 
 const NAV = [["/", "Overview"], ["/dossier", "Dossier"], ["/evidence", "Evidence"], ["/review", "Review"], ["/export", "Export"], ["/usage", "Usage"]] as const;
 const TITLES: Record<string, string> = { "/": "BidPilot: what did the amendment change?", "/dossier": "Dossier NRTA-SYN-26-0042 · BidPilot", "/evidence": "Evidence library · BidPilot",
-  "/review": "Review queue · BidPilot", "/export": "Export · BidPilot", "/usage": "Usage · BidPilot" };
+  "/review": "Review queue · BidPilot", "/export": "Export and share · BidPilot", "/usage": "Usage · BidPilot",
+  "/pricing": "Pricing hypothesis and pilot offer · BidPilot", "/login": "Pilot sign-in · BidPilot" };
+const PUBLIC = new Set(["/", "/pricing", "/login"]);
 
 function App() {
   const url = useUrl(), path = url.pathname;
@@ -46,11 +49,12 @@ function App() {
   const ctx: Ctx = { session, loading: s.loading, error: s.error?.status === 401 ? null : s.error, reload: s.reload, start, say, canEdit,
     readOnlyWhy: session && !canEdit ? `${session.member.display_name} has the reader role, which can read but not change this workspace.` : null };
 
-  const isBrief = path.startsWith("/brief/");
-  const known = path in TITLES || isBrief;
+  const isBrief = path.startsWith("/brief/"), isShared = path.startsWith("/shared/");
+  const known = path in TITLES || isBrief || isShared;
+  const pilot = session?.workspace.kind === "pilot";
   const first = useRef(true);
   useEffect(() => {
-    document.title = TITLES[path] ?? (isBrief ? "Bid brief · BidPilot" : "Page not found · BidPilot");
+    document.title = TITLES[path] ?? (isBrief ? "Bid brief · BidPilot" : isShared ? "Shared bid brief · BidPilot" : "Page not found · BidPilot");
     document.body.classList.toggle("ws", path === "/dossier");
     if (first.current) { first.current = false; return; }
     scrollTo(0, 0);
@@ -67,7 +71,10 @@ function App() {
     } catch (e) { setTopMsg((e as ApiError).message); say((e as ApiError).message); setBusy(false); }
   };
 
-  const controls = session && <>
+  const signOut = async () => { setBusy(true); try { await api("/api/logout", "POST"); } finally { location.assign("/"); } };
+  const controls = session && (pilot ? <>
+    <button className="btn" disabled={busy} onClick={() => void signOut()}>Sign out</button>
+  </> : <>
     <label><span className="lbl-t">Acting as</span>
       <select value={session.member.id} disabled={busy} onChange={(e) => void act("actor", e.target.value)}>
         {session.members.map((m) => <option key={m.id} value={m.id}>{m.display_name} ({m.role})</option>)}
@@ -75,7 +82,7 @@ function App() {
     </label>
     <button className="btn" disabled={busy} onClick={() => void act("reset")}>Reset sample</button>
     {topMsg && <span role="alert">{topMsg}</span>}
-  </>;
+  </>);
 
   return (
     <AppCtx.Provider value={ctx}>
@@ -85,17 +92,20 @@ function App() {
           <Link className="mark-name" to="/">BidPilot</Link>
           <nav aria-label="Main">
             {NAV.map(([to, label]) => <Link key={to} to={to} aria-current={path === to ? "page" : undefined}>{label}</Link>)}
+            <Link className="wide" to="/pricing" aria-current={path === "/pricing" ? "page" : undefined}>Pricing</Link>
           </nav>
         </div>
       </header>
-      {session && path !== "/" && known && (
+      {session && !PUBLIC.has(path) && !isShared && known && (
         <div className="band">
           <div className="wrap">
-            <span><b className="ph-hide">Sample workspace, synthetic data. </b>{session.analysis_mode === "recorded" ? session.recorded_label + "." : "Live analysis is on for this workspace."}</span>
+            {pilot
+              ? <span><b className="ph-hide">Pilot workspace: {session.workspace.name}. </b>{session.live.available ? "Live analysis is available." : session.live.message}</span>
+              : <span><b className="ph-hide">Sample workspace, synthetic data. </b>{session.recorded_label}.</span>}
             {phone ? (
               // Phone: one line. The actor switch and reset sit behind a menu so the matrix starts higher.
               <details className="menu">
-                <summary>Sample</summary>
+                <summary>{pilot ? "Account" : "Sample"}</summary>
                 <div className="who">{controls}</div>
               </details>
             ) : <span className="who">{controls}</span>}
@@ -110,6 +120,9 @@ function App() {
           : path === "/export" ? <Gate><ExportPage /></Gate>
           : path === "/usage" ? <Gate><Usage /></Gate>
           : isBrief ? <Gate><Brief id={path.slice(7)} /></Gate>
+          : isShared ? <Shared token={path.slice(8)} />
+          : path === "/pricing" ? <Pricing />
+          : path === "/login" ? <Login />
           : <NotFound />}
       </main>
       <p className="sr" role="status" aria-live="polite">{live}</p>
@@ -134,6 +147,7 @@ function Gate({ children }: { children: ReactNode }) {
         {busy ? "Starting the sample" : "Start the sample"}
       </button>
       <p className="stat bad" role="alert">{msg}</p>
+      <p className="note">Invited to a pilot? <Link to="/login">Sign in to your workspace</Link>.</p>
     </div></div>
   );
 }
