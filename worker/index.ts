@@ -2,9 +2,10 @@
 // Every handler below the session gate reads c.var.s and scopes its SQL by s.ws.
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
+import { pricesStale } from "./meter";
 import { RECORDED_LABEL, buildSnapshot, findRequirement, getJob, listRequirements, recordedFor, runJob, seedDemo, snapshotCsv, wipeWorkspace, type Snapshot, type Sql } from "./domain";
 
 type Env = { ADMIN_TOKEN?: string; DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
@@ -16,12 +17,18 @@ const COOKIE = "bp_session";
 const DEMO_TTL_MS = 24 * 3600 * 1000;
 const MAX_DEMO_WORKSPACES = 400;   // refuse new demos beyond this until old ones expire
 const MAX_BODY = 16 * 1024;
-const APP_ROUTES = /^\/(|dossier|evidence|review|export|usage|brief\/[A-Za-z0-9_-]{1,64})$/;
+const MAX_PDF = 2 * 1024 * 1024;    // schema ceiling for one document
+const MAX_PAGES_BODY = 3 * 1024 * 1024;
+const CHUNK = 512 * 1024;
+const MAX_DOCUMENTS = 25;           // per workspace
+const PILOT_TTL_MS = 7 * 24 * 3600 * 1000;
+const APP_ROUTES = /^\/(|pricing|login|dossier|evidence|review|export|usage|(brief|shared)\/[A-Za-z0-9_-]{1,64})$/;
+const INDEXABLE = /^\/(|pricing)$/;  // marketing routes only
 // Same policy public/_headers gives static files; the shell is rebuilt by the Worker, so it is set here too.
 const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY",
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" };
 
-const fail = (c: C, status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 500 | 503, code: string, message: string, extra: object = {}) =>
+const fail = (c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 429 | 500 | 503, code: string, message: string, extra: object = {}) =>
   c.json({ error: { code, message, ...extra } }, status);
 const now = () => new Date().toISOString();
 const canEdit = (s: Who) => s.role === "owner" || s.role === "reviewer";
@@ -44,7 +51,20 @@ async function startSession(c: C, s: Session) {
 const app = new Hono<App>();
 
 app.onError((e, c) => { console.error(e instanceof Error ? e.message : "error"); return fail(c, 500, "server_error", "Something went wrong on the server. Nothing was changed."); });
-app.use("/api/*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: { code: "too_large", message: "The request body is larger than 16 KB." } }, 413) }));
+const limit = (maxSize: number, message: string) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: "too_large", message } }, 413) });
+const limits = { small: limit(MAX_BODY, "The request body is larger than 16 KB."), pdf: limit(MAX_PDF, "The file is larger than 2 MB."), pages: limit(MAX_PAGES_BODY, "The extracted text is larger than 3 MB.") };
+app.use("/api/*", (c, next) => (c.req.method === "POST" && c.req.path === "/api/documents" ? limits.pdf : c.req.method === "PUT" && /^\/api\/documents\/[^/]+\/pages$/.test(c.req.path) ? limits.pages : limits.small)(c, next));
+
+// Fixed-window counter in D1. Returns false once the key has been used more than max times in the window.
+async function allow(db: Sql, key: string, max: number, windowSec: number): Promise<boolean> {
+  const t = Math.floor(Date.now() / 1000);
+  await db.run(`INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, 1) ON CONFLICT(key) DO UPDATE SET
+    count = CASE WHEN window_start + ?3 <= ?2 THEN 1 ELSE count + 1 END, window_start = CASE WHEN window_start + ?3 <= ?2 THEN ?2 ELSE window_start END`, key, t, windowSec);
+  return ((await db.first<{ count: number }>("SELECT count FROM rate_limits WHERE key = ?", key))?.count ?? 0) <= max;
+}
+const ip = (c: C) => c.req.header("CF-Connecting-IP") ?? "local";
+const sameText = (a: string, b: string) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0); return d === 0; };
+const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 app.use("/api/*", async (c, next) => {
   if (!c.env.SESSION_SECRET) return fail(c, 500, "not_configured", "SESSION_SECRET is not set on the server.");
   if (c.req.method !== "GET") {
@@ -54,6 +74,7 @@ app.use("/api/*", async (c, next) => {
   }
   await next();
   c.header("Cache-Control", "no-store");
+  c.header("X-Robots-Tag", "noindex");
   for (const [k, v] of Object.entries(HEADERS)) c.header(k, v);
 });
 
@@ -78,6 +99,53 @@ app.post("/api/demo/start", async (c) => {
   return c.json({ workspace_id: ws, member: m, counts, expires_at: new Date(exp).toISOString() }, 201);
 });
 
+/* ---------- pilot sign-in ---------- */
+
+// Invite codes are stored as SHA-256 hashes. Unknown workspace and wrong code get the same answer.
+app.post("/api/login", async (c) => {
+  const b = await body(c, z.object({ workspace_id: z.string().trim().min(1).max(64), invite_code: z.string().trim().min(8).max(128) }));
+  if (!b.ok) return b.res;
+  const db = d1(c.env.DB);
+  if (!(await allow(db, `login:${ip(c)}:${b.data.workspace_id}`, 5, 900))) return fail(c, 429, "rate_limited", "Too many sign-in attempts. Wait 15 minutes and try again.");
+  const members = await db.all<{ id: string; display_name: string; role: Session["role"]; invite_hash: string }>(
+    "SELECT m.id, m.display_name, m.role, m.invite_hash FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND w.kind = 'pilot' AND m.invite_hash IS NOT NULL", b.data.workspace_id);
+  const given = await sha256Hex(b.data.invite_code);
+  let m: (typeof members)[number] | undefined;
+  for (const x of members) if (sameText(x.invite_hash, given)) m = x;   // every row is compared: no early exit
+  if (!m) return fail(c, 401, "bad_login", "That workspace and invite code do not match.");
+  const s: Session = { ws: b.data.workspace_id, member: m.id, role: m.role, kind: "pilot", exp: Date.now() + PILOT_TTL_MS };
+  await startSession(c, s);
+  await audit({ ...s, name: m.display_name, db }, "auth.login", m.id);
+  return c.json({ workspace_id: s.ws, member: { id: m.id, display_name: m.display_name, role: m.role } });
+});
+
+app.post("/api/logout", (c) => { deleteCookie(c, COOKIE, { path: "/" }); return c.json({ ok: true }); });
+
+/* ---------- pilot interest: write-only, there is no route that reads it back ---------- */
+
+app.post("/api/pilot-interest", async (c) => {
+  const b = await body(c, z.object({ email: z.string().trim().max(200).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Enter an email address."), organisation: z.string().trim().max(200).optional(),
+    note: z.string().trim().max(1000).optional(), consent: z.literal(true, "Consent is required to store your details.") }));
+  if (!b.ok) return b.res;
+  const db = d1(c.env.DB);
+  if (!(await allow(db, `interest:${ip(c)}`, 5, 3600)) || !(await allow(db, "interest:all", 300, 86400))) return fail(c, 429, "rate_limited", "Too many requests. Try again later.");
+  await db.run("INSERT INTO pilot_interest (at, email, company, note, consent) VALUES (?,?,?,?,1)", now(), b.data.email, b.data.organisation || null, b.data.note || null);
+  return c.json({ ok: true }, 201);
+});
+
+/* ---------- shared export: read-only, by unguessable link ---------- */
+
+app.get("/api/shared/:token", async (c) => {
+  const db = d1(c.env.DB);
+  if (!(await allow(db, `shared:${ip(c)}`, 60, 60))) return fail(c, 429, "rate_limited", "Too many requests. Try again in a minute.");
+  const e = await db.first<{ id: string; created_at: string; snapshot: string; share_expires_at: string | null; share_revoked: number }>(
+    "SELECT id, created_at, snapshot, share_expires_at, share_revoked FROM exports WHERE share_token_hash = ?", await sha256Hex(c.req.param("token")));
+  if (!e) return fail(c, 404, "not_found", "This link does not open anything.");
+  if (e.share_revoked) return fail(c, 410, "revoked", "This link was revoked by the workspace that created it.");
+  if (!e.share_expires_at || e.share_expires_at <= now()) return fail(c, 410, "expired", "This link has expired. Ask the sender for a new one.");
+  return c.json({ id: e.id, created_at: e.created_at, expires_at: e.share_expires_at, snapshot: JSON.parse(e.snapshot) });
+});
+
 /* ---------- operator only: the product-wide spend ledger ---------- */
 
 // Not part of any workspace and never linked from the app. Disabled (404) unless ADMIN_TOKEN is set as a secret.
@@ -97,7 +165,7 @@ app.get("/api/admin/ledger", async (c) => {
 /* ---------- session gate ---------- */
 
 app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/demo/start" || c.req.path.startsWith("/api/admin/")) return next();
+  if (/^\/api\/(demo\/start|login|logout|pilot-interest|admin\/|shared\/)/.test(c.req.path)) return next();
   const s = await readSession(c.env.SESSION_SECRET!, getCookie(c, COOKIE));
   if (!s) return fail(c, 401, "no_session", "No session. Start the sample to continue.");
   const db = d1(c.env.DB);
@@ -109,7 +177,27 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 
-const mode = (c: C) => (c.var.s.kind === "pilot" && c.env.ANTHROPIC_API_KEY ? "live" : "recorded");
+// Live analysis exists only for a pilot workspace. The public sample is always recorded, whatever is bound.
+const LIVE_OFF: Record<string, string> = {
+  demo: "The sample workspace never makes a paid call. It replays a recorded example.",
+  no_key: "Live analysis is off: no Claude API key is bound to this deployment.",
+  kill_switch: "Live analysis is off: the operator has switched paid analysis off.",
+  cap_reached: "Live analysis is off: the product's spending cap has been reached.",
+  stale_prices: "Live analysis is off: the pinned price table is too old and must be rechecked before any paid call.",
+  ledger_unavailable: "Live analysis is off: the spend ledger could not be read.",
+};
+async function liveState(c: C): Promise<{ available: boolean; reason: string | null; message: string | null }> {
+  const off = (reason: string) => ({ available: false, reason, message: LIVE_OFF[reason]! });
+  if (c.var.s.kind !== "pilot") return off("demo");
+  if (!c.env.ANTHROPIC_API_KEY) return off("no_key");
+  if (pricesStale()) return off("stale_prices");
+  const b = await c.var.s.db.first<{ cap_nano: number; settled_nano: number; reserved_nano: number; kill: number }>("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1");
+  if (!b) return off("ledger_unavailable");
+  if (b.kill) return off("kill_switch");
+  if (b.settled_nano + b.reserved_nano >= b.cap_nano) return off("cap_reached");
+  return { available: true, reason: null, message: null };
+}
+const mode = (c: C) => (c.var.s.kind === "pilot" ? "live" : "recorded");
 
 app.post("/api/demo/reset", async (c) => {
   const s = c.var.s;
@@ -139,7 +227,7 @@ app.get("/api/session", async (c) => {
   const members = await s.db.all("SELECT id, display_name, role FROM members WHERE workspace_id = ? ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'reviewer' THEN 1 ELSE 2 END, display_name", s.ws);
   const w = await s.db.first<{ name: string; expires_at: string | null }>("SELECT name, expires_at FROM workspaces WHERE id = ?", s.ws);
   return c.json({ workspace: { id: s.ws, kind: s.kind, name: w?.name, expires_at: w?.expires_at }, member: { id: s.member, display_name: s.name, role: s.role },
-    members, analysis_mode: mode(c), recorded_label: RECORDED_LABEL });
+    members, analysis_mode: mode(c), live: await liveState(c), recorded_label: RECORDED_LABEL });
 });
 
 app.get("/api/notices", async (c) => {
@@ -230,7 +318,8 @@ app.get("/api/usage", async (c) => {
   // Ledger rows carry the workspace as a run ID prefix; recorded runs never reach the ledger.
   const calls = await s.db.first("SELECT COUNT(*) AS runs, COALESCE(SUM(settled_nano), 0) AS settled_nano, COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens FROM ledger WHERE run_id LIKE ? || ':%'", s.ws);
   // A workspace sees its own runs and whether live analysis is available to it. Product-wide budget figures are operator only: GET /api/admin/ledger.
-  return c.json({ analysis_mode: mode(c), live_available: mode(c) === "live", jobs, calls });
+  const live = await liveState(c);
+  return c.json({ analysis_mode: mode(c), live_available: live.available, live, jobs, calls });
 });
 
 /* ---------- reviewer mutations: role check, optimistic concurrency, audit ---------- */
@@ -313,6 +402,15 @@ app.post("/api/notices/:id/versions/:v/analyze", async (c) => {
     return fail(c, 404, "not_found", "No such notice version in this workspace.");
   const m = mode(c);
   if (m === "recorded" && !recordedFor(noticeId, v)) return fail(c, 422, "no_recording", "No recorded example exists for this version, and live analysis is not available in this workspace.");
+  if (m === "live") {
+    // Refused before a job exists, with the exact reason. Nothing is queued and nothing is faked.
+    const live = await liveState(c);
+    if (!live.available) return fail(c, 422, "live_unavailable", live.message!, { reason: live.reason });
+    const readable = await s.db.first<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM pages p JOIN documents d ON d.workspace_id = p.workspace_id AND d.id = p.document_id
+       WHERE p.workspace_id = ? AND d.notice_external_id = ? AND d.notice_version = ? AND d.text_quality != 'unreadable'`, s.ws, noticeId, v);
+    if (!readable?.n) return fail(c, 422, "unreadable_document", "No readable text is stored for this version. A scanned document is held for manual review and is not analysed.");
+  }
   const t = now();
   await s.db.run("INSERT OR IGNORE INTO jobs (workspace_id, id, kind, status, input, mode, created_at, updated_at) VALUES (?, ?, 'extract', 'queued', ?, ?, ?, ?)",
     s.ws, b.data.idempotency_key, JSON.stringify({ notice_id: noticeId, version: v }), m, t, t);
@@ -363,7 +461,9 @@ app.post("/api/exports", async (c) => {
 
 app.get("/api/exports", async (c) => {
   const s = c.var.s;
-  const rows = await s.db.all<{ snapshot: string }>("SELECT id, notice_external_id AS notice_id, notice_version, created_at, snapshot FROM exports WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50", s.ws);
+  const rows = await s.db.all<{ snapshot: string }>(`SELECT id, notice_external_id AS notice_id, notice_version, created_at, snapshot, share_expires_at,
+    CASE WHEN share_token_hash IS NULL THEN 'none' WHEN share_revoked = 1 THEN 'revoked' WHEN share_expires_at <= ?2 THEN 'expired' ELSE 'active' END AS share_state
+    FROM exports WHERE workspace_id = ?1 ORDER BY created_at DESC LIMIT 50`, s.ws, now());
   const n = await workingNotice(s);
   return c.json({ notice: n, exports: rows.map(({ snapshot, ...r }) => { const p = JSON.parse(snapshot) as NonNullable<Snapshot>; return { ...r, created_by: p.created_by, summary: p.summary }; }) });
 });
@@ -380,13 +480,130 @@ app.get("/api/exports/:id/csv", async (c) => {
     "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="bidpilot-${e.notice_external_id}-v${e.notice_version}-${e.id.slice(0, 8)}.csv"` });
 });
 
+/* ---------- share link for an export ---------- */
+
+app.post("/api/exports/:id/share", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ expires_in_days: z.number().int().min(1).max(30).default(7) }).default({ expires_in_days: 7 }));
+  if (!b.ok) return b.res;
+  if (!(await exportRow(s, id))) return fail(c, 404, "not_found", "No such export in this workspace.");
+  // The token is returned once and only its hash is kept. Creating a new link replaces the old one.
+  const t = token(), expires = new Date(Date.now() + b.data.expires_in_days * 86_400_000).toISOString();
+  await s.db.run("UPDATE exports SET share_token_hash = ?, share_expires_at = ?, share_revoked = 0 WHERE workspace_id = ? AND id = ?", await sha256Hex(t), expires, s.ws, id);
+  await audit(s, "export.share", id, { expires_at: expires });
+  return c.json({ token: t, path: `/shared/${t}`, expires_at: expires }, 201);
+});
+
+app.delete("/api/exports/:id/share", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  if (!canEdit(s)) return denied(c);
+  const changed = await s.db.run("UPDATE exports SET share_revoked = 1 WHERE workspace_id = ? AND id = ? AND share_token_hash IS NOT NULL AND share_revoked = 0", s.ws, id);
+  if (changed !== 1) return fail(c, 404, "not_found", "This export has no active link in this workspace.");
+  await audit(s, "export.unshare", id);
+  return c.json({ revoked: true });
+});
+
+/* ---------- pilot uploads: one PDF, at most 2 MB, text extracted in the browser ---------- */
+
+const pilotEditor = (c: C) => (c.var.s.kind !== "pilot" ? fail(c, 403, "pilot_only", "Uploads are available in a pilot workspace, not in the public sample.") : canEdit(c.var.s) ? null : denied(c));
+
+app.post("/api/documents", async (c) => {
+  const s = c.var.s, no = pilotEditor(c);
+  if (no) return no;
+  const q = z.object({ filename: z.string().trim().min(1).max(120), title: z.string().trim().min(1).max(200).optional(), notice_id: z.string().max(64).optional() }).safeParse(c.req.query());
+  if (!q.success) return fail(c, 400, "bad_request", "Give a file name, and a title for a new solicitation.");
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (!bytes.length) return fail(c, 400, "empty_file", "The file is empty.");
+  if (bytes.length > MAX_PDF) return fail(c, 413, "too_large", "The file is larger than 2 MB.");
+  // File signature, not the name or the declared type.
+  if (String.fromCharCode(...bytes.subarray(0, 5)) !== "%PDF-") return fail(c, 415, "not_pdf", "This is not a PDF: the file does not start with the PDF signature.");
+  const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const dup = await s.db.first<{ id: string; notice_external_id: string; notice_version: number }>("SELECT id, notice_external_id, notice_version FROM documents WHERE workspace_id = ? AND sha256 = ?", s.ws, sha);
+  if (dup) return c.json({ document_id: dup.id, notice_id: dup.notice_external_id, version: dup.notice_version, reused: true });
+  if (((await s.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM documents WHERE workspace_id = ?", s.ws))?.n ?? 0) >= MAX_DOCUMENTS)
+    return fail(c, 422, "quota", `This workspace already holds ${MAX_DOCUMENTS} documents, the limit for a pilot.`);
+
+  let noticeId = q.data.notice_id, version = 1;
+  if (noticeId) {
+    // A new file for an existing notice is its next version; the earlier versions stay.
+    const last = await s.db.first<{ version: number; title: string; agency: string | null; solicitation_number: string | null }>(
+      "SELECT version, title, agency, solicitation_number FROM notices WHERE workspace_id = ? AND external_id = ? ORDER BY version DESC LIMIT 1", s.ws, noticeId);
+    if (!last) return fail(c, 404, "not_found", "No such notice in this workspace.");
+    version = last.version + 1;
+    await s.db.run("UPDATE notices SET is_current = 0 WHERE workspace_id = ? AND external_id = ?", s.ws, noticeId);
+    await s.db.run("INSERT INTO notices (workspace_id, external_id, version, kind, source, fetched_at, title, agency, solicitation_number, amendment_number, is_current) VALUES (?,?,?, 'opportunity', 'upload', ?,?,?,?,?, 1)",
+      s.ws, noticeId, version, now(), q.data.title ?? last.title, last.agency, last.solicitation_number, String(version - 1).padStart(4, "0"));
+  } else {
+    if (!q.data.title) return fail(c, 400, "bad_request", "Give a title for the new solicitation.");
+    noticeId = newId("UPL").toUpperCase().replace("_", "-");
+    await s.db.run("INSERT INTO notices (workspace_id, external_id, version, kind, source, fetched_at, title, is_current) VALUES (?,?,1, 'opportunity', 'upload', ?,?, 1)", s.ws, noticeId, now(), q.data.title);
+  }
+  const docId = newId("doc");
+  // Stored as unreadable until page text arrives, so a file without text can never be analysed by default.
+  await s.db.run("INSERT INTO documents (workspace_id, id, notice_external_id, notice_version, filename, sha256, bytes, page_count, text_quality) VALUES (?,?,?,?,?,?,?,0,'unreadable')",
+    s.ws, docId, noticeId, version, q.data.filename.replace(/[^\w. ()-]+/g, "_"), sha, bytes.length);
+  for (let i = 0, seq = 0; i < bytes.length; i += CHUNK, seq++)
+    await s.db.run("INSERT INTO file_chunks (workspace_id, sha256, seq, data) VALUES (?,?,?,?)", s.ws, sha, seq, bytes.subarray(i, i + CHUNK));
+  await audit(s, "document.upload", docId, { notice_id: noticeId, version, bytes: bytes.length });
+  return c.json({ document_id: docId, notice_id: noticeId, version, reused: false }, 201);
+});
+
+app.put("/api/documents/:id/pages", async (c) => {
+  const s = c.var.s, id = c.req.param("id"), no = pilotEditor(c);
+  if (no) return no;
+  const b = await body(c, z.object({ pages: z.array(z.object({ page_no: z.number().int().min(1).max(2000), text: z.string().max(60_000) })).min(1).max(500) }));
+  if (!b.ok) return b.res;
+  const doc = await s.db.first<{ page_count: number }>("SELECT page_count FROM documents WHERE workspace_id = ? AND id = ?", s.ws, id);
+  if (!doc) return fail(c, 404, "not_found", "No such document in this workspace.");
+  if (doc.page_count > 0) return fail(c, 409, "already_stored", "Page text for this document is already stored and is not replaced.");
+  if (new Set(b.data.pages.map((p) => p.page_no)).size !== b.data.pages.length) return fail(c, 400, "bad_request", "A page number is repeated.");
+  // A page with almost no letters or digits is a scan or a blank: held for a person, never sent for analysis.
+  const blank = b.data.pages.filter((p) => (p.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 20).map((p) => p.page_no);
+  const quality = blank.length === b.data.pages.length ? "unreadable" : blank.length ? "ocr_low" : "text";
+  await s.db.run("INSERT INTO pages (workspace_id, document_id, page_no, text) SELECT ?1, ?2, json_extract(value, '$.page_no'), json_extract(value, '$.text') FROM json_each(?3)", s.ws, id, JSON.stringify(b.data.pages));
+  for (const n of blank) await s.db.run("INSERT OR IGNORE INTO unreadable_pages (workspace_id, document_id, page_no, run_id) VALUES (?,?,?, 'upload')", s.ws, id, n);
+  await s.db.run("UPDATE documents SET page_count = ?, text_quality = ? WHERE workspace_id = ? AND id = ?", b.data.pages.length, quality, s.ws, id);
+  await audit(s, "document.pages", id, { pages: b.data.pages.length, text_quality: quality, unreadable: blank.length });
+  return c.json({ document_id: id, page_count: b.data.pages.length, text_quality: quality, unreadable_pages: blank });
+});
+
+app.get("/api/documents/:id/file", async (c) => {
+  const s = c.var.s;
+  const doc = await s.db.first<{ filename: string; sha256: string }>("SELECT filename, sha256 FROM documents WHERE workspace_id = ? AND id = ?", s.ws, c.req.param("id"));
+  const chunks = doc ? await s.db.all<{ data: ArrayLike<number> }>("SELECT data FROM file_chunks WHERE workspace_id = ? AND sha256 = ? ORDER BY seq", s.ws, doc.sha256) : [];
+  if (!doc || !chunks.length) return fail(c, 404, "not_found", "No stored file for that document in this workspace.");
+  const parts = chunks.map((x) => new Uint8Array(x.data));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return c.body(out, 200, { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${doc.filename}"` });
+});
+
+// A pilot keeps its own evidence file. Entries are plain text; the matcher quotes from the body.
+app.post("/api/evidence", async (c) => {
+  const s = c.var.s, no = pilotEditor(c);
+  if (no) return no;
+  const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
+  const b = await body(c, z.object({ kind: z.enum(["certification", "past_performance", "policy", "record", "resume"]), title: z.string().trim().min(1).max(200),
+    holder: z.string().trim().max(200).nullable().optional(), body: z.string().trim().min(1).max(4000), valid_from_date: date, valid_to_date: date }));
+  if (!b.ok) return b.res;
+  if (((await s.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM evidence_items WHERE workspace_id = ?", s.ws))?.n ?? 0) >= 200) return fail(c, 422, "quota", "This workspace already holds 200 evidence items.");
+  const id = newId("ev");
+  await s.db.run("INSERT INTO evidence_items (workspace_id, id, kind, title, holder, body, valid_from_date, valid_to_date) VALUES (?,?,?,?,?,?,?,?)",
+    s.ws, id, b.data.kind, b.data.title, b.data.holder || null, b.data.body, b.data.valid_from_date ?? null, b.data.valid_to_date ?? null);
+  await audit(s, "evidence.add", id);
+  return c.json({ id }, 201);
+});
+
 app.all("/api/*", (c) => fail(c, 404, "not_found", "No such endpoint."));
 
 // App shell: known routes get it with 200, everything else gets the same shell with a real 404 status.
 app.get("*", async (c) => {
   const shell = await c.env.ASSETS.fetch(new URL("/", c.req.url));
-  const known = APP_ROUTES.test(new URL(c.req.url).pathname);
-  return new Response(shell.body, { status: known ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", ...HEADERS } });
+  const path = new URL(c.req.url).pathname, known = APP_ROUTES.test(path);
+  return new Response(shell.body, { status: known ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", ...HEADERS,
+    ...(INDEXABLE.test(path) ? {} : { "X-Robots-Tag": "noindex" }) } });
 });
 
 export default app;
