@@ -281,6 +281,36 @@ test("dossier at 1024 by 768: page beside the matrix, and at least five whole ro
   for (const k of [2, 3, 4, 5, 1]) { await page.keyboard.press("ArrowRight"); await expect(row(page, "R-02").locator("td").nth(k)).toBeFocused(); }
 });
 
+test("walkthrough: self-contained, keyboard operable, no sign-in and no further requests", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(new URL(r.url()).pathname));
+  const res = await page.goto("/walkthrough/");
+  expect(res!.status()).toBe(200);
+  expect(res!.headers()["content-security-policy"]).toContain("default-src 'none'");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Amendment 0002 landed. Does the bid still hold?");
+  // Keyboard only from here.
+  await page.getByRole("button", { name: "Show what Amendment 0002 changed" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("ins").first()).toHaveCSS("text-decoration-line", "underline");
+  await page.getByRole("button", { name: /^Next/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText("Amendment 0002 changed 4 obligations in this clause");
+  await expect(page.getByRole("heading", { level: 2 })).toBeFocused();
+  await expect(page.locator(".list .id")).toHaveText(["R-27", "R-28", "R-14", "R-30"]);
+  await page.getByRole("button", { name: /^Next/ }).press("Enter");
+  await page.getByRole("button", { name: /^R-12/ }).press("Enter");
+  await expect(page.locator("mark")).toContainText("CompTIA Security+ certification");
+  await expect(page.locator(".find")).toContainText("Not supported.");
+  await page.getByRole("button", { name: /^R-11/ }).press("Enter");
+  await expect(page.locator(".find")).toContainText("Supported.");
+  await page.getByRole("button", { name: /^Next/ }).press("Enter");
+  await page.getByLabel(/Owner for the Security\+ gap/).selectOption("Halima Oyelaran-Whitfield");
+  await page.getByRole("radio", { name: /Keep staff on the bid/ }).check();
+  await expect(page.locator(".out")).toContainText("Open gap: Information Security Lead, Security+ (R-12). Owner: Halima Oyelaran-Whitfield.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(requests.filter((p) => !p.startsWith("/walkthrough"))).toEqual([]); // one document, nothing else: no API, no fonts, no session
+});
+
 test("unknown address: real 404 status and an accessible page", async ({ page }) => {
   const res = await page.goto("/no-such-page");
   expect(res!.status()).toBe(404);

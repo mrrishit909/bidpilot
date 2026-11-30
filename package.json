@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "description": "Compliance matrix and amendment tracking for small contractors deciding on a bid. Synthetic demo, fixture mode by default.",
   "scripts": {
-    "dev": "node scripts/ensure-dev-vars.mjs && npm run migrate:local && (vite build --watch & wrangler dev --port 8787)",
-    "build": "vite build",
+    "dev": "node scripts/ensure-dev-vars.mjs && npm run migrate:local && (node scripts/copy-walkthrough.mjs && vite build --watch & wrangler dev --port 8787)",
+    "build": "node scripts/copy-walkthrough.mjs && vite build",
     "preview": "node scripts/ensure-dev-vars.mjs && npm run build && npm run migrate:local && wrangler dev --port 8787",
     "migrate:local": "wrangler d1 migrations apply bidpilot --local",
     "seed": "node scripts/seed.mjs",

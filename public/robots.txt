@@ -2,6 +2,7 @@
 User-agent: *
 Allow: /$
 Allow: /pricing$
+Allow: /walkthrough/
 Disallow: /api/
 Disallow: /dossier
 Disallow: /evidence
