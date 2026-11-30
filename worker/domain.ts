@@ -3,8 +3,10 @@
 import { z } from "zod";
 import fixture from "../fixtures/synthetic-case.json";
 import recorded from "../fixtures/recorded-extraction.json";
+import recordedMatching from "../fixtures/recorded-matching.json";
 import { Extraction, EXTRACT_SYSTEM, PROMPT_VERSION, applyExtraction, expiredBeforeDue, extractUser } from "./analyze";
 import { csv, sha256Hex, type d1 } from "./lib";
+import { MATCH_PROMPT_VERSION, MATCH_SYSTEM, Matching, applyMatches, matchInputs, matchUser, type MatchCounts } from "./match";
 import { PaidCallRefused, meteredClaude } from "./meter";
 import { verifySpan } from "./spans";
 
@@ -202,30 +204,38 @@ export const getJob = (db: Sql, ws: string, id: string) =>
 
 // Runs a queued job to reviewable or failed. A job that is no longer queued (finished, cancelled, already running) is left alone,
 // so a retried request cannot run it twice. Live mode goes through meteredClaude; nothing else may call the provider.
+// Two steps: extract obligations, then assess each against candidate evidence. Recorded mode replays committed files through the same code.
 export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string }, ws: string, id: string): Promise<void> {
   const now = () => new Date().toISOString();
   if (await db.run("UPDATE jobs SET status = 'running', updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'queued'", now(), ws, id) !== 1) return;
   const job = (await getJob(db, ws, id))!;
   const input = JSON.parse(job.input) as { notice_id: string; version: number };
+  const live = job.mode === "live", model = live ? env.CLAUDE_MODEL ?? DEFAULT_MODEL : recorded.model;
+  // The SDK times out at 60 s and records the ledger row as unknown; this outer limit only covers a hung runtime.
+  const metered = async <S extends z.ZodType>(a: Omit<Parameters<typeof meteredClaude<S>>[2], "model">) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const r = await Promise.race([
+      meteredClaude(env, db, { ...a, model }),
+      new Promise<never>((_, no) => { timer = setTimeout(() => no(new JobFailure("timeout")), LIVE_TIMEOUT_MS); }),
+    ]).finally(() => clearTimeout(timer));
+    if (!r.ok) throw new JobFailure(r.reason);
+    return r.data;
+  };
   try {
-    let ex: Extraction, runId: string, model: string;
-    if (job.mode === "recorded") {
+    let ex: Extraction;
+    const runId = live ? `${ws}:${id}` : `recorded:${id}`;
+    if (!live) {
       if (!recordedFor(input.notice_id, input.version)) throw new JobFailure("no_recording");
-      ex = Extraction.parse(recorded.extraction); runId = `recorded:${id}`; model = recorded.model;
+      ex = Extraction.parse(recorded.extraction);
     } else {
+      // Pages flagged unreadable are held for manual review and are not sent.
       const pages = await db.all<{ document_id: string; page_no: number; text: string }>(
         `SELECT p.document_id, p.page_no, p.text FROM pages p JOIN documents d ON d.workspace_id = p.workspace_id AND d.id = p.document_id
-         WHERE p.workspace_id = ? AND d.notice_external_id = ? AND d.notice_version = ? ORDER BY p.document_id, p.page_no`, ws, input.notice_id, input.version);
+         WHERE p.workspace_id = ? AND d.notice_external_id = ? AND d.notice_version = ? AND d.text_quality != 'unreadable'
+           AND NOT EXISTS (SELECT 1 FROM unreadable_pages u WHERE u.workspace_id = p.workspace_id AND u.document_id = p.document_id AND u.page_no = p.page_no)
+         ORDER BY p.document_id, p.page_no`, ws, input.notice_id, input.version);
       if (!pages.length) throw new JobFailure("no_pages");
-      runId = `${ws}:${id}`; model = env.CLAUDE_MODEL ?? DEFAULT_MODEL;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      // A timeout fails the job here. The ledger keeps the reservation until the call settles or a person reconciles it.
-      const r = await Promise.race([
-        meteredClaude(env, db, { runId, purpose: "extract", model, promptVersion: PROMPT_VERSION, system: EXTRACT_SYSTEM, user: extractUser(pages), schema: Extraction, maxTokens: 8000 }),
-        new Promise<never>((_, no) => { timer = setTimeout(() => no(new JobFailure("timeout")), LIVE_TIMEOUT_MS); }),
-      ]).finally(() => clearTimeout(timer));
-      if (!r.ok) throw new JobFailure(r.reason);
-      ex = r.data;
+      ex = await metered({ runId, purpose: "extract", promptVersion: PROMPT_VERSION, system: EXTRACT_SYSTEM, user: extractUser(pages), schema: Extraction, maxTokens: 8000 });
     }
     // Cancelled while the work was in flight: the draft is not applied.
     if ((await getJob(db, ws, id))?.status !== "running") return;
@@ -233,12 +243,30 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
     let k = before?.n ?? 0;
     const counts = await applyExtraction(db, { ws, noticeId: input.notice_id, noticeVersion: input.version, runId, model, promptVersion: PROMPT_VERSION }, ex,
       () => `V${input.version}-${String(++k).padStart(3, "0")}`);
+
+    // Step two. A failure here keeps the verified obligations and says plainly that matching did not run.
+    let matching: MatchCounts | null = null, matching_error: string | null = null;
+    try {
+      const todo = await matchInputs(db, ws, input.notice_id, input.version);
+      const due = await db.first<{ response_due: string | null }>("SELECT response_due FROM notices WHERE workspace_id = ? AND external_id = ? AND version = ?", ws, input.notice_id, input.version);
+      const asked = todo.filter((t) => t.candidates.length);
+      let out: Matching = { assessments: [] };
+      if (!live) out = Matching.parse({ assessments: recordedMatching.assessments.flatMap((a) => {
+        const t = todo.find((x) => x.quote === a.requirement_quote);          // the recording names requirements by their quote; IDs are assigned at run time
+        return t ? [{ requirement_id: t.id, evidence_id: a.evidence_id, assessment: a.assessment, evidence_quote: a.evidence_quote, rationale: a.rationale }] : [];
+      }) });
+      else if (asked.length) out = await metered({ runId: `${runId}:match`, purpose: "match", promptVersion: MATCH_PROMPT_VERSION, system: MATCH_SYSTEM, user: matchUser(asked), schema: Matching, maxTokens: 6000 });
+      if ((await getJob(db, ws, id))?.status !== "running") return;
+      matching = await applyMatches(db, { ws, runId: `${runId}:match`, responseDue: due?.response_due ?? null }, out, todo);
+    } catch (e) { matching_error = failureCode(e); }
+
     await db.run("UPDATE jobs SET status = 'reviewable', result = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'running'",
-      JSON.stringify({ ...counts, run_id: runId, model, prompt_version: PROMPT_VERSION, unreadable_pages: ex.unreadable_pages.length }), now(), ws, id);
+      JSON.stringify({ ...counts, run_id: runId, model, prompt_version: PROMPT_VERSION, match_prompt_version: MATCH_PROMPT_VERSION, unreadable_pages: ex.unreadable_pages.length, matching, matching_error }), now(), ws, id);
   } catch (e) {
-    // Only a short code is stored: provider messages can carry document text.
-    const code = e instanceof JobFailure ? e.code : e instanceof PaidCallRefused ? e.reason : e instanceof z.ZodError ? "malformed" : "provider_error";
-    await db.run("UPDATE jobs SET status = 'failed', error = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'running'", code, now(), ws, id);
+    await db.run("UPDATE jobs SET status = 'failed', error = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'running'", failureCode(e), now(), ws, id);
   }
 }
+// Only a short code is stored: provider messages can carry document text.
+const failureCode = (e: unknown) => e instanceof JobFailure ? e.code : e instanceof PaidCallRefused ? e.reason : e instanceof z.ZodError ? "malformed"
+  : e instanceof Error && /timeout/i.test(e.name + e.message) ? "timeout" : "provider_error";
 class JobFailure extends Error { constructor(public code: string) { super(code); } }
