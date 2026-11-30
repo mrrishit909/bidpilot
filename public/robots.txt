@@ -1,5 +1,7 @@
+# Only the marketing pages are for indexing. Workspace, shared and API routes also send X-Robots-Tag: noindex.
 User-agent: *
 Allow: /$
+Allow: /pricing$
 Disallow: /api/
 Disallow: /dossier
 Disallow: /evidence
@@ -7,3 +9,5 @@ Disallow: /review
 Disallow: /export
 Disallow: /usage
 Disallow: /brief/
+Disallow: /shared/
+Disallow: /login

@@ -183,7 +183,7 @@ del,ins{text-decoration:none;transition:background-color .25s,color .25s}
 .cite span:first-child{color:var(--cobalt)}
 .cite .old{color:var(--oxide)}
 .page{position:relative;background:var(--sheet);border:1px solid var(--rule);box-shadow:0 12px 24px -18px rgba(20,33,58,.45);padding:20px 22px;font:400 16px/26px var(--serif)}
-.page .run{font:400 12px/18px var(--sans);color:var(--slate);display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:6px;margin-bottom:14px}
+.page .run{max-width:none;font:400 12px/18px var(--sans);color:var(--slate);display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:6px;margin-bottom:14px}
 .page h3{font:600 17px/26px var(--serif);margin-bottom:10px}
 .page p{margin-bottom:12px;max-width:62ch}
 .page p b{font-weight:600}
@@ -232,6 +232,21 @@ dialog::backdrop{background:rgba(20,33,58,.5)}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:16px;max-width:70ch}
 .kv dt{color:var(--slate)}
 .num{font:600 22px/28px var(--serif)}
+.form{display:grid;gap:12px;max-width:560px}
+.form label{display:grid;gap:4px;font-size:15px;font-weight:600}
+.form input:not([type=checkbox]),.form select,.form textarea{min-height:44px;padding:8px;border:1px solid var(--slate);border-radius:2px;background:var(--sheet);font:400 16px/22px var(--sans);color:var(--ink);width:100%}
+.form .check{display:flex;gap:10px;align-items:flex-start;font-weight:400;min-height:44px}
+.form .check input{width:22px;height:22px;margin:1px 0 0;flex:none}
+.form .acts{border-top:0;padding-top:0}
+.upload{background:var(--sheet);border:1px solid var(--rule);padding:14px 16px}
+.price-grid{display:grid;gap:24px}
+.price-grid h2{font:600 22px/28px var(--serif);margin:0 0 6px}
+.price-grid h2:not(:first-child){margin-top:20px}
+.price-grid p{max-width:60ch;margin-bottom:8px}
+.sharelink{display:grid;gap:4px;font-size:14px;font-weight:600;max-width:640px}
+.sharelink input{min-height:44px;padding:8px;border:1px solid var(--cobalt);background:var(--wash);font:400 14px/20px ui-monospace,Menlo,monospace;color:var(--ink);width:100%}
+.page p.pre{white-space:pre-wrap;max-width:none}
+.top nav a.wide{display:none}
 .tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin:12px 0}
 .tiles li{background:var(--sheet);border:1px solid var(--rule);padding:10px 14px;display:grid}
 .tiles span{font-size:14px;color:var(--slate)}
@@ -251,7 +266,10 @@ dialog::backdrop{background:rgba(20,33,58,.5)}
 .brief td small{display:block;color:var(--slate);font-size:13px}
 .brief tr{break-inside:avoid}
 .brief thead{display:table-header-group}
-.brief-bar{max-width:900px;margin:16px auto 0;display:flex;flex-wrap:wrap;gap:8px;padding:0 16px}
+.pframe,.pframe>tbody,.pframe>tbody>tr,.pframe>tbody>tr>td{display:block;width:100%;border:0;padding:0}
+.pframe>thead{display:none}
+.phead{display:flex;justify-content:space-between;gap:16px;font:600 9pt/12pt var(--sans);color:var(--slate);border-bottom:1px solid var(--ink);padding-bottom:4pt;margin-bottom:10pt}
+.brief-bar{align-items:center;max-width:900px;margin:16px auto 0;display:flex;flex-wrap:wrap;gap:8px;padding:0 16px}
 
 @media (max-width:479px){
   /* Phone pass: the matrix is the page. Everything above it is one line each. */
@@ -283,6 +301,8 @@ dialog::backdrop{background:rgba(20,33,58,.5)}
 }
 @media (min-width:768px){
   .wrap{padding:0 32px}
+  .top nav a.wide{display:flex}
+  .price-grid{grid-template-columns:1fr 1fr;gap:48px}
   .hero h1{font-size:40px;line-height:44px}
   .changes ol{grid-template-columns:repeat(2,1fr);column-gap:32px}
   .d-head{grid-template-columns:1fr auto;align-items:end}
@@ -336,8 +356,24 @@ dialog::backdrop{background:rgba(20,33,58,.5)}
 }
 @media print{
   .top,.band,.brief-bar,.skip{display:none!important}
-  body{background:#fff;font-size:11pt;line-height:15pt}
+  body{background:#fff;font-size:10.5pt;line-height:14pt}
   .brief{border:0;margin:0;padding:0;max-width:none}
   .brief a{color:inherit;text-decoration:none}
-  @page{margin:18mm 16mm}
+  /* Running head: the outer table's header group is repeated by the browser on every page. */
+  .pframe{display:table;width:100%;border-collapse:collapse}
+  .pframe>thead{display:table-header-group}
+  .pframe>tbody{display:table-row-group}
+  .pframe>tbody>tr{display:table-row}
+  .pframe>tbody>tr>td,.pframe>thead>tr>td{display:table-cell;padding:0;border:0}
+  .brief h1{font-size:20pt;line-height:24pt}
+  .brief h2{font-size:13pt;line-height:17pt;margin-top:16pt}
+  .brief .rowsT{font-size:9.5pt;line-height:13pt}
+  .brief .rowsT th{font-size:8pt}
+  .brief .rowsT td small{font-size:8pt}
+  .brief .sum,.brief .rowsT tr{break-inside:avoid}
+  /* Sized in inches so the same sheet fits both Letter and A4 with room to spare. */
+  @page{margin:0.6in 0.65in}
 }
+/* one rule under a page head, not two */
+.p-head+.filters{border-top:0}
+.sec>.acts{border-top:0;padding-top:0}

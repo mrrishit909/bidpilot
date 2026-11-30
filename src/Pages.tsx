@@ -2,6 +2,7 @@
 import { useRef, useState } from "react";
 import { ApiError, api, fmtDate, fmtDue, fmtStamp, newKey, useApi, usd, versionName, type Job, type Loaded, type Requirement, type Snapshot } from "./api";
 import { Failure, Link, useApp } from "./main";
+import { EvidenceForm } from "./Pilot";
 
 function Shell<T>({ q, loading, children }: { q: Loaded<T>; loading: string; children: (d: T) => React.ReactNode }) {
   if (q.error) return <Failure error={q.error} retry={q.reload} />;
@@ -18,16 +19,17 @@ const KIND: Record<string, string> = { certification: "Certifications", past_per
 export function Evidence() {
   const q = useApi<EvData>("/api/evidence");
   const [kind, setKind] = useState("");
+  const { session, canEdit } = useApp(), pilot = session?.workspace.kind === "pilot";
   const today = new Date().toISOString().slice(0, 10);
   return <Shell q={q} loading="Loading the evidence library">{(d) => {
     const kinds = [...new Set(d.items.map((i) => i.kind))];
     const shown = d.items.filter((i) => !kind || i.kind === kind);
     return <>
       <div className="p-head">
-        <p className="eyebrow">Evidence library · synthetic sample</p>
+        <p className="eyebrow">Evidence library{pilot ? "" : " · synthetic sample"}</p>
         <h1 tabIndex={-1}>{d.profile?.legal_name ?? "Company file"}</h1>
         {d.profile && <p className="note">{d.profile.summary} NAICS {d.profile.naics ?? "not stated"}. {d.profile.set_asides ?? ""}. UEI {d.profile.uei ?? "not on file"}.</p>}
-        <p className="note">The library is read-only in this sample. Uploads and edits are not built yet.</p>
+        {pilot ? (canEdit ? <EvidenceForm onDone={() => void q.reload()} /> : null) : <p className="note">The library is read-only in the sample.</p>}
       </div>
       <div className="filters">
         <div className="chips" role="group" aria-label="Filter by kind">
@@ -116,7 +118,8 @@ export function Review() {
 
 /* ---------- export ---------- */
 type Summary = NonNullable<Snapshot>["summary"];
-type ExportList = { notice: { external_id: string; version: number; title: string } | null; exports: { id: string; notice_id: string; notice_version: number; created_at: string; created_by: string | null; summary: Summary }[] };
+type ExportList = { notice: { external_id: string; version: number; title: string } | null; exports: { id: string; notice_id: string; notice_version: number; created_at: string; created_by: string | null; summary: Summary;
+  share_state: "none" | "active" | "expired" | "revoked"; share_expires_at: string | null }[] };
 
 export function ExportPage() {
   const { say, canEdit, readOnlyWhy } = useApp();
@@ -133,6 +136,17 @@ export function ExportPage() {
       await q.reload();
       setStat({ msg: "Export snapshot created. It will not change when later decisions are made." }); say("Export snapshot created.");
     } catch (e) { const m = (e as ApiError).message; setStat({ msg: m + " Try again.", bad: true }); say(m); }
+    setBusy(false);
+  };
+  // The link is shown once, right after it is made: only its hash is stored.
+  const [link, setLink] = useState<{ id: string; url: string } | null>(null);
+  const share = async (id: string, revoke: boolean) => {
+    setBusy(true);
+    try {
+      if (revoke) { await api(`/api/exports/${id}/share`, "DELETE"); setLink(null); setStat({ msg: "Link revoked. It no longer opens the brief." }); say("Link revoked."); }
+      else { const r = await api<{ path: string }>(`/api/exports/${id}/share`, "POST", { expires_in_days: 7 }); setLink({ id, url: location.origin + r.path }); setStat({ msg: "Share link created. Copy it now: it is not shown again." }); say("Share link created."); }
+      await q.reload();
+    } catch (e) { const m = (e as ApiError).message; setStat({ msg: m, bad: true }); say(m); }
     setBusy(false);
   };
   return <Shell q={q} loading="Loading exports">{(d) => <>
@@ -158,7 +172,12 @@ export function ExportPage() {
             <div className="links">
               <a className="btn" href={`/api/exports/${e.id}/csv`} download>Download CSV</a>
               <Link className="btn quiet" to={`/brief/${e.id}`}>Open printable brief</Link>
+              {e.share_state === "active"
+                ? <button className="btn danger" disabled={!canEdit || busy} onClick={() => void share(e.id, true)}>Revoke share link</button>
+                : <button className="btn quiet" disabled={!canEdit || busy} onClick={() => void share(e.id, false)}>Create share link (7 days)</button>}
             </div>
+            <p className="note">{e.share_state === "active" ? `A read-only link to this brief is active until ${fmtStamp(e.share_expires_at!)}.` : e.share_state === "revoked" ? "Its share link was revoked." : e.share_state === "expired" ? "Its share link has expired." : "Not shared."}</p>
+            {link?.id === e.id && <label className="sharelink">Link to copy<input readOnly value={link.url} onFocus={(ev) => ev.currentTarget.select()} /></label>}
           </li>
         ))}</ul>
       )}
@@ -170,55 +189,66 @@ export function ExportPage() {
 export function Brief({ id }: { id: string }) {
   const q = useApi<{ id: string; created_at: string; snapshot: NonNullable<Snapshot> }>(`/api/exports/${id}`);
   if (q.error?.status === 404) return <NotFound what="That export is not in this workspace." />;
-  return <Shell q={q} loading="Loading the brief">{({ snapshot: s }) => {
-    const n = s.notice, of = (st: string) => s.rows.filter((r) => r.status === st);
-    const prior = [...s.superseded].reverse().find((v) => v.response_due !== n.response_due);
-    const src = (r: (typeof s.rows)[number]) => <small>{r.id} · {r.source_document}, page {r.page_no} of {r.page_count}{r.passage_verified ? "" : " · passage not verified"}</small>;
-    // At most five lines: what a proposal lead needs before reading further.
-    const sum = [
-      `Offers due ${fmtDue(n.response_due, n.response_due_tz, n.response_due_has_time)}${prior ? `, moved from ${fmtDue(prior.response_due, prior.response_due_tz, prior.response_due_has_time)} by ${versionName(n)}` : ""}.`,
-      `${s.summary.approved_facts} of ${s.summary.total} obligations have reviewer-approved evidence.`,
-      `${s.summary.open_gaps} open gaps, ${s.summary.gaps_without_owner} with no owner.`,
-      `${s.summary.changed_or_new} obligations were changed or added by amendment, ${s.summary.deleted} deleted.`,
-      `${s.summary.not_assessed} not assessed, ${s.summary.unverified_passages} with a passage that could not be verified.`,
-    ];
-    return <>
-      <div className="brief-bar"><button className="btn" onClick={() => print()}>Print or save as PDF</button><a className="btn quiet" href={`/api/exports/${id}/csv`} download>Download CSV</a><Link className="btn quiet" to="/export">Back to exports</Link></div>
-      <article className="brief">
-        <p className="eyebrow">Bid brief · {s.label}</p>
-        <h1 tabIndex={-1}>{n.title}</h1>
-        <p className="note">{n.id} · {n.agency} · {versionName(n)}, issued {fmtDate(n.posted_date)}{s.prepared_for ? ` · prepared for ${s.prepared_for}` : ""}</p>
-        <p className="note">Snapshot taken {fmtStamp(s.created_at)} by {s.created_by}. Later decisions do not change this document. This brief supports a decision to bid; it does not submit anything.</p>
-        <ul className="sum" aria-label="Summary">{sum.map((t) => <li key={t}>{t}</li>)}</ul>
+  return <Shell q={q} loading="Loading the brief">{({ snapshot }) => <BriefView s={snapshot} bar={<>
+    <a className="btn quiet" href={`/api/exports/${id}/csv`} download>Download CSV</a><Link className="btn quiet" to="/export">Back to exports</Link></>} />}</Shell>;
+}
 
-        <h2>Approved facts ({of("approved_fact").length})</h2>
-        {!of("approved_fact").length ? <p>No match has been approved by a reviewer yet.</p> : (
-          <table><thead><tr><th>Requirement</th><th>Evidence</th><th>Approved by</th></tr></thead><tbody>
-            {of("approved_fact").map((r) => <tr key={r.id}><td>{r.requirement}{src(r)}</td><td>{r.approved_evidence}</td><td>{r.reviewed_by}<small>{r.reviewed_at ? fmtStamp(r.reviewed_at) : ""}</small></td></tr>)}
-          </tbody></table>
-        )}
+// Opened by a share link: no session, read-only, and gone when the link expires or is revoked.
+export function Shared({ token }: { token: string }) {
+  const q = useApi<{ expires_at: string; snapshot: NonNullable<Snapshot> }>(`/api/shared/${token}`);
+  if (q.error && (q.error.status === 404 || q.error.status === 410)) return (
+    <div className="wrap"><div className="state">
+      <p className="eyebrow">Shared bid brief</p>
+      <h1 tabIndex={-1}>{q.error.status === 410 ? "This link no longer works" : "This link does not open anything"}</h1>
+      <p>{q.error.message}</p>
+      <div className="links"><Link className="btn quiet" to="/">About BidPilot</Link></div>
+    </div></div>);
+  return <Shell q={q} loading="Loading the shared brief">{(d) => <BriefView s={d.snapshot} bar={<span className="note">Shared read-only copy. This link stops working on {fmtStamp(d.expires_at)}.</span>} />}</Shell>;
+}
 
-        <h2>Open gaps ({of("open_gap").length})</h2>
-        {!of("open_gap").length ? <p>No open gaps.</p> : (
-          <table><thead><tr><th>Requirement</th><th>Why it is open</th><th>Owner</th></tr></thead><tbody>
-            {of("open_gap").map((r) => <tr key={r.id} data-row={r.id}><td>{r.requirement}{src(r)}</td><td>{r.open_gap}</td><td>{r.owner ?? "Unassigned"}</td></tr>)}
-          </tbody></table>
-        )}
-
-        <h2>Changed by amendment ({s.rows.filter((r) => r.change !== "unchanged").length})</h2>
-        <table><thead><tr><th>Requirement</th><th>Change</th><th>Deadline as written</th></tr></thead><tbody>
-          {s.rows.filter((r) => r.change !== "unchanged").map((r) => <tr key={r.id}><td>{r.requirement}{src(r)}</td><td>{r.change}</td><td>{r.deadline ?? "none stated"}</td></tr>)}
-        </tbody></table>
-
-        <h2>Not assessed or set aside ({of("not_assessed").length + of("ignored").length})</h2>
-        {!(of("not_assessed").length + of("ignored").length) ? <p>None.</p> : (
-          <table><thead><tr><th>Requirement</th><th>State</th></tr></thead><tbody>
-            {[...of("not_assessed"), ...of("ignored")].map((r) => <tr key={r.id}><td>{r.requirement}{src(r)}</td><td>{r.status === "ignored" ? "Ignored by a reviewer" : "Not assessed"}</td></tr>)}
-          </tbody></table>
-        )}
-      </article>
-    </>;
-  }}</Shell>;
+function BriefView({ s, bar }: { s: NonNullable<Snapshot>; bar: React.ReactNode }) {
+  const n = s.notice, of = (st: string) => s.rows.filter((r) => r.status === st);
+  const prior = [...s.superseded].reverse().find((v) => v.response_due !== n.response_due);
+  // Each row carries its own source line, so every printed page lists the sources of what is on it.
+  const src = (r: (typeof s.rows)[number]) => <small>Source: {r.id} · {r.source_document}, page {r.page_no} of {r.page_count}{r.passage_verified ? "" : " · passage not verified"}</small>;
+  // At most five lines: what a proposal lead needs before reading further.
+  const sum = [
+    `Offers due ${fmtDue(n.response_due, n.response_due_tz, n.response_due_has_time)}${prior ? `, moved from ${fmtDue(prior.response_due, prior.response_due_tz, prior.response_due_has_time)} by ${versionName(n)}` : ""}.`,
+    `${s.summary.approved_facts} of ${s.summary.total} obligations have reviewer-approved evidence.`,
+    `${s.summary.open_gaps} open gaps, ${s.summary.gaps_without_owner} with no owner.`,
+    `${s.summary.changed_or_new} obligations were changed or added by amendment, ${s.summary.deleted} deleted.`,
+    `${s.summary.not_assessed} not assessed, ${s.summary.unverified_passages} with a passage that could not be verified.`,
+  ];
+  const section = (title: string, head: string[], rows: React.ReactNode[], none: string) => (
+    <section>
+      <h2>{title}</h2>
+      {!rows.length ? <p>{none}</p> : <table className="rowsT"><thead><tr>{head.map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{rows}</tbody></table>}
+    </section>
+  );
+  return <>
+    <div className="brief-bar"><button className="btn" onClick={() => print()}>Print or save as PDF</button>{bar}</div>
+    <article className="brief">
+      {/* The outer table exists for print: its header row repeats at the top of every printed page. */}
+      <table className="pframe" role="presentation">
+        <thead><tr><td><div className="phead"><span>Bid brief · {n.id} · {versionName(n)}</span><span>Snapshot {fmtStamp(s.created_at)}{s.label.startsWith("Synthetic") ? " · synthetic sample" : ""}</span></div></td></tr></thead>
+        <tbody><tr><td>
+          <p className="eyebrow">Bid brief · {s.label}</p>
+          <h1 tabIndex={-1}>{n.title}</h1>
+          <p className="note">{n.id} · {n.agency} · {versionName(n)}, issued {fmtDate(n.posted_date)}{s.prepared_for ? ` · prepared for ${s.prepared_for}` : ""}</p>
+          <p className="note">Snapshot taken {fmtStamp(s.created_at)} by {s.created_by}. Later decisions do not change this document. This brief supports a decision to bid; it does not submit anything.</p>
+          <ul className="sum" aria-label="Summary">{sum.map((t) => <li key={t}>{t}</li>)}</ul>
+          {section(`Approved facts (${of("approved_fact").length})`, ["Requirement", "Evidence", "Approved by"],
+            of("approved_fact").map((r) => <tr key={r.id}><td>{r.requirement}{src(r)}</td><td>{r.approved_evidence}</td><td>{r.reviewed_by}<small>{r.reviewed_at ? fmtStamp(r.reviewed_at) : ""}</small></td></tr>), "No match has been approved by a reviewer yet.")}
+          {section(`Open gaps (${of("open_gap").length})`, ["Requirement", "Why it is open", "Owner"],
+            of("open_gap").map((r) => <tr key={r.id} data-row={r.id}><td>{r.requirement}{src(r)}</td><td>{r.open_gap}</td><td>{r.owner ?? "Unassigned"}</td></tr>), "No open gaps.")}
+          {section(`Changed by amendment (${s.rows.filter((r) => r.change !== "unchanged").length})`, ["Requirement", "Change", "Deadline as written"],
+            s.rows.filter((r) => r.change !== "unchanged").map((r) => <tr key={r.id}><td>{r.requirement}{src(r)}</td><td>{r.change}</td><td>{r.deadline ?? "none stated"}</td></tr>), "Nothing was changed by an amendment.")}
+          {section(`Not assessed or set aside (${of("not_assessed").length + of("ignored").length})`, ["Requirement", "State"],
+            [...of("not_assessed"), ...of("ignored")].map((r) => <tr key={r.id}><td>{r.requirement}{src(r)}</td><td>{r.status === "ignored" ? "Ignored by a reviewer" : "Not assessed"}</td></tr>), "None.")}
+        </td></tr></tbody>
+      </table>
+    </article>
+  </>;
 }
 
 /* ---------- usage ---------- */
