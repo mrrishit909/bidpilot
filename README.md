@@ -37,12 +37,14 @@ Open http://localhost:8787, press "Show what Amendment 0002 changed", then open 
 | Quote verification, highlight offsets | Real. Computed by `worker/spans.ts` at seed time and on every analysis; the fixture cannot mark its own quotes as verified. |
 | Amendment diff and the list of changes on the landing page | Real. Computed in the browser from the two clause texts (`src/diff.ts`). |
 | Approval rules, role checks, optimistic concurrency, audit log, export snapshots, CSV | Real, in `worker/`, stored in D1. |
-| Claude API call | Written, not exercised. `worker/meter.ts` is the only module that calls the SDK. It runs only for a pilot workspace with `ANTHROPIC_API_KEY` set. No call has been made and nothing has been spent. |
+| Pilot sign-in, PDF upload, evidence entry, share links, pricing page with a pilot-interest form | Real, in `worker/` and `src/`. A pilot workspace is created with `npm run create-pilot -- "Workspace" "Owner"`. PDF text is read in the browser with pdf.js, loaded only when a file is chosen. |
+| Evidence matching | Real pipeline (`worker/match.ts`); in the sample it replays `fixtures/recorded-matching.json`, written by hand. |
+| Claude API call | Written and tested against a mocked SDK only. `worker/meter.ts` is the only module that calls the SDK. It runs only for a pilot workspace with `ANTHROPIC_API_KEY` set. No call has been made and nothing has been spent. |
 | SAM.gov and USAspending refresh | Not built. The source list shows "not connected", plus one synthetic failed refresh so the failure state can be seen. |
-| Pilot sign-in, uploads, evidence editing, share links, deployment | Not built. |
+| OCR, evidence editing, member invites from the UI, deployment | Not built. |
 | CI | `.github/workflows/ci.yml`: typecheck, unit tests, build, Chromium journey. Fixtures only, no secrets. Not yet run on GitHub: nothing has been pushed. |
 
-To enable live mode later: create a pilot workspace and sign-in path, set `ANTHROPIC_API_KEY` and `SESSION_SECRET` with `wrangler secret put`, confirm the model IDs and prices in `worker/meter.ts`, and run one smoke call inside the smoke budget. The public demo stays recorded either way.
+To enable live mode later: create a pilot workspace, set `ANTHROPIC_API_KEY` and `SESSION_SECRET` with `wrangler secret put`, confirm the model IDs and prices in `worker/meter.ts`, and run one smoke call inside the smoke budget. The public demo stays recorded either way.
 
 ## Layout
 

@@ -107,6 +107,48 @@ In a snapshot a row is `approved_fact`, `open_gap`, `not_assessed`, `ignored` or
 
 Read-only. It is the only place the product-wide spend ledger is exposed. It is not linked from the app.
 
+## Pilot sign-in
+
+| Method and path | Auth | Body | Success | Errors | Audit |
+|---|---|---|---|---|---|
+| `POST /api/login` | none | `{ workspace_id, invite_code }` | `200 { workspace_id, member }` and a 7-day cookie | `401 bad_login` (same answer for an unknown workspace and a wrong code), `429 rate_limited` after 5 attempts per address and workspace in 15 minutes | `auth.login` |
+| `POST /api/logout` | none | none | `200`, cookie cleared | | |
+
+Invite codes are stored as SHA-256 hashes and compared without an early exit. A pilot workspace is created by the operator with `node scripts/create-pilot.mjs "Workspace" "Owner" [--remote]`, which prints the code once. Demo workspaces have no invite codes.
+
+## Live analysis availability
+
+`GET /api/session` and `GET /api/usage` carry `live: { available, reason, message }`. `reason` is `demo`, `no_key`, `stale_prices`, `kill_switch`, `cap_reached` or `ledger_unavailable`. For a pilot workspace `POST .../analyze` returns `422 live_unavailable` with that reason and message before any job is created, and `422 unreadable_document` when the version has no readable page text. The public sample is always `recorded`, whatever is bound.
+
+A job has two steps. Extraction is as described above. Matching then picks at most three candidate evidence items per verified requirement by keyword overlap in code and makes one metered call (`match-v1`); each answer is checked: an evidence ID outside the candidates is dropped, the evidence quote is verified against the item with `spans.ts`, a claim of `supports` or `partial` whose quote is not found becomes a `gap`, and evidence that expires before the due date becomes `does_not_support` by rule. Matches a person has decided are left alone. `review_status` is never written by this code. If matching fails, the job is still `reviewable` and `job.result.matching_error` holds the code. Recorded mode replays `fixtures/recorded-matching.json` through the same checks.
+
+## Uploads (pilot workspace, owner or reviewer)
+
+| Method and path | Body | Success | Errors | Audit |
+|---|---|---|---|---|
+| `POST /api/documents?filename=&title=&notice_id=` | The PDF bytes, at most 2 MB. `title` for a new solicitation, or `notice_id` to add the file as the next version of an existing one. | `201 { document_id, notice_id, version, reused: false }`; the same file again returns `200` with `reused: true` | `400 empty_file`, `400 bad_request`, `403 pilot_only`, `413 too_large`, `415 not_pdf` (the file must start with the PDF signature), `422 quota` (25 documents) | `document.upload` |
+| `PUT /api/documents/:id/pages` | `{ pages: [{ page_no, text }] }`, at most 500 pages and 3 MB, text extracted in the browser | `200 { page_count, text_quality, unreadable_pages[] }` | `404`, `409 already_stored` | `document.pages` |
+| `GET /api/documents/:id/file` | | The stored PDF, reassembled from `file_chunks` (512 KB rows) | `404` | |
+| `POST /api/evidence` | `{ kind, title, holder?, body, valid_from_date?, valid_to_date? }` | `201 { id }` | `403 pilot_only`, `422 quota` (200 items) | `evidence.add` |
+
+A document is stored as `unreadable` until its page text arrives. A page with fewer than 20 letters or digits is flagged in `unreadable_pages`; a document where every page is like that stays `unreadable`, is held for manual review and is not sent for analysis.
+
+## Share link
+
+| Method and path | Auth | Success | Errors | Audit |
+|---|---|---|---|---|
+| `POST /api/exports/:id/share` | owner or reviewer of that workspace | `201 { token, path, expires_at }`. Body `{ expires_in_days: 1..30 }`, default 7. The token (32 random bytes) is returned once; its SHA-256 hash is stored. A new link replaces the old one. | `403`, `404` | `export.share` |
+| `DELETE /api/exports/:id/share` | owner or reviewer of that workspace | `200 { revoked: true }` | `403`, `404` | `export.unshare` |
+| `GET /api/shared/:token` | none | `200 { id, created_at, expires_at, snapshot }` | `404` unknown token, `410 expired`, `410 revoked`, `429` | |
+
+## Pilot interest
+
+`POST /api/pilot-interest` with `{ email, organisation?, note?, consent: true }` stores one row in `pilot_interest`. `201 { ok: true }`; `400` without consent or a valid email; `429` after 5 per address per hour or 300 per day in total. No route reads the table back.
+
+## Indexing
+
+Every `/api/*` response and every app route except `/` and `/pricing` sends `X-Robots-Tag: noindex`. `public/robots.txt` says the same.
+
 ## Not built yet
 
-Pilot sign-in by invite code, uploads, SAM.gov and USAspending refresh, evidence editing, match assessment by the model, share links for exports, deletion and retention controls.
+SAM.gov and USAspending refresh, editing or deleting evidence and documents, inviting more members from the UI, retention controls, OCR for scanned pages, an outline draft.
