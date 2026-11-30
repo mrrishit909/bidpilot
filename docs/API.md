@@ -6,7 +6,7 @@ Same-origin JSON under `/api/*`, served by `worker/index.ts`. Written before the
 
 - **Auth.** A signed, httpOnly, `SameSite=Lax` cookie `bp_session` (HMAC-SHA-256, `worker/lib.ts`). Only `POST /api/demo/start` works without it. A missing, expired or tampered cookie gets `401 no_session`.
 - **Workspace authorization.** The cookie names a workspace and a member. On every request the member row is read again from the database, so the role is the stored one, and every SQL statement is scoped by that `workspace_id`. A resource in another workspace is `404`, never `403`, so IDs do not leak.
-- **Roles.** `owner` and `reviewer` may change things. `reader` gets `403 forbidden` on every mutation. Budget figures are returned to `owner` only.
+- **Roles.** `owner` and `reviewer` may change things. `reader` gets `403 forbidden` on every mutation. No workspace role sees product-wide budget figures; those are behind the operator endpoint below.
 - **Limits.** Request bodies over 16 KB get `413 too_large`. Bodies are validated with Zod; a bad body gets `400 bad_request` with `issues`. Lists are capped (50 or 100 rows). A non-GET request whose `Origin` host differs from the request host gets `403 cross_origin`. At most 400 demo workspaces exist at once (`503 demo_full`); each expires after 24 hours and is swept on the next demo start.
 - **Error shape.** `{ "error": { "code": string, "message": string, ...extra } }`. Messages are safe to show to the user. Provider error text is never returned or stored.
 - **Optimistic concurrency.** A mutation sends the `version` it last read. If the row has moved on: `409 version_conflict` with `current_version`, and nothing changes.
@@ -31,13 +31,13 @@ The seed (`seedDemo`) deletes the workspace's rows and reloads them, so running 
 |---|---|
 | `GET /api/session` | `{ workspace, member, members[], analysis_mode: "recorded" \| "live", recorded_label }` |
 | `GET /api/notices` | `{ opportunities[], awards[], refresh[] }`. Current notices only. Opportunities and historical awards are separate lists. `refresh[]` gives, per source, `last_ok_at`, `last_attempt_at`, `last_error`. |
-| `GET /api/notices/:id` | `{ id, versions[], documents[], jobs[], company, analysis_mode }`. Every version with its due date, timezone, amendment number and summary, `is_current`, `requirement_count`, `recorded_available`. |
+| `GET /api/notices/:id` | `{ id, versions[], documents[], unreadable_pages[], jobs[], company, analysis_mode }`. `unreadable_pages[]` lists pages an analysis could not read (`document_id`, `page_no`, `filename`, `page_count`, `notice_version`); the dossier shows each as "could not be read, review it by hand". Every version with its due date, timezone, amendment number and summary, `is_current`, `requirement_count`, `recorded_available`. |
 | `GET /api/notices/:id/versions/:v/requirements` | `{ notice_id, version, requirements[] }`. See "Requirement" below. |
-| `GET /api/documents/:id/pages/:n` | One stored page: `{ document_id, filename, page_count, text_quality, notice_id, notice_version, amendment_number, posted_date, is_current, page_no, text }`. |
+| `GET /api/documents/:id/pages/:n` | One stored page: `{ document_id, filename, page_count, text_quality, notice_id, notice_version, amendment_number, posted_date, is_current, page_no, text, unreadable }`. |
 | `GET /api/evidence` | `{ profile, items[] }`, each item with `used_by[]` (current requirements that cite it). |
 | `GET /api/review` | `{ notice, awaiting[], gaps[], decided[] }` for the current version of the working notice. |
 | `GET /api/audit` | `{ events[] }`, newest first, 50 at most. |
-| `GET /api/usage` | `{ analysis_mode, key_configured, jobs[], calls, budget, budget_visible }`. `budget` is `null` unless the caller is the owner. |
+| `GET /api/usage` | `{ analysis_mode, live_available, jobs[], calls }`. The workspace's own runs and whether live analysis is available to it. No budget figures, for any role. |
 | `GET /api/jobs/:id` | `{ job }` |
 | `GET /api/exports` | `{ notice, exports[] }` with each snapshot's summary. |
 | `GET /api/exports/:id` | `{ id, created_at, snapshot }` |
@@ -75,7 +75,19 @@ Job states: `queued`, `running`, `reviewable`, `failed`, `cancelled`. The client
 
 A live job ends `failed` with a short code and is never shown as a result when the key is missing (`no_key`), the budget refuses (`cap_reached`, `kill_switch`, `stale_prices`, `prompt_too_large`, `ledger_unavailable`, `duplicate_run`), the call times out (`timeout`, 90 s), the model refuses (`refusal`), the output is cut off (`truncated`) or does not match the schema (`malformed`), or the provider errors (`provider_error`). A cancelled job does not apply its draft.
 
-On `reviewable`, `job.result` holds `{ inserted, unverified, carried, run_id, model, prompt_version, unreadable_pages }`.
+On `reviewable`, `job.result` holds `{ inserted, unverified, carried, changed, deleted, unreadable, run_id, model, prompt_version, unreadable_pages }`.
+
+### How a run marks changes (`worker/analyze.ts`)
+
+- **Baseline.** The latest earlier version that has obligations and restates the solicitation (`notices.restates_full_text = 1`). An answers-only amendment is skipped as a baseline and never implies deletions.
+- **Unchanged.** The normalized quote is identical to a baseline quote.
+- **Changed.** Otherwise, a verified quote whose word-set overlap (Jaccard, lower case, punctuation dropped) with an unmatched baseline quote is at least 0.6 is `changed` and carries `supersedes_id`. Pairs are taken best score first, each side once. The threshold was picked by hand calculation on the synthetic case (single-value edits land around 0.64 to 0.80, unrelated clauses sharing boilerplate under 0.25); it has not been evaluated on real solicitations.
+- **New.** Anything left over.
+- **Deleted.** A baseline obligation with no counterpart gets a `deleted` row in the new version that cites the original document and page.
+- **Reanalysis.** An existing draft is updated in place: same ID, `version` plus one, reviewer wording, ignore flag and matches untouched. Drafts the new run did not produce are marked `stale`.
+- **Unreadable pages.** Pages the model lists are stored in `unreadable_pages`; the document's `text_quality` drops to `ocr_low`, or `unreadable` when every stored page is listed.
+
+The seeded 43-row matrix carries change marks written in the fixture; it is not produced by this code path.
 
 ## Export
 
@@ -86,6 +98,14 @@ On `reviewable`, `job.result` holds `{ inserted, unverified, carried, run_id, mo
 An export is an immutable JSON snapshot taken at creation. The CSV and the printable brief (`/brief/:id`) are rendered from the snapshot, so later review decisions do not change an export that was already made.
 
 In a snapshot a row is `approved_fact`, `open_gap`, `not_assessed`, `ignored` or `deleted`. Evidence is named only on `approved_fact` rows. A proposed, rejected, partial or unsupported match is an `open_gap`. CSV cells that start with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with a quote mark.
+
+## Operator endpoint
+
+| Method and path | Auth | Success | Errors |
+|---|---|---|---|
+| `GET /api/admin/ledger` | Header `X-Admin-Token` equal to the `ADMIN_TOKEN` secret. No session is used or accepted in its place. | `200 { budget: { cap_nano, settled_nano, reserved_nano, kill }, by_status[], recent[] (50 at most), key_configured }` | `404` when `ADMIN_TOKEN` is not set (the endpoint is off), `401 bad_token` |
+
+Read-only. It is the only place the product-wide spend ledger is exposed. It is not linked from the app.
 
 ## Not built yet
 
