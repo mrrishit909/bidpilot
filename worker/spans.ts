@@ -2,7 +2,8 @@
 // Normalization (documented, applied to both sides, case kept):
 //   1. Unicode NFKC per character (ligatures, full-width forms, non-breaking space).
 //   2. Curly quotes become straight quotes; every dash variant becomes "-".
-//   3. Soft hyphens are dropped; a hyphen followed by a line break is dropped (PDF line-wrap).
+//   3. Soft hyphens are dropped; a hyphen followed by a line break is dropped (PDF line-wrap). If the quote is
+//      not found that way, the page is read once more with such hyphens kept (a real compound split across lines).
 //   4. Any run of whitespace becomes one space; leading and trailing space is trimmed.
 // The returned offsets point into the ORIGINAL page text so the viewer can highlight it.
 
@@ -15,7 +16,7 @@ const FOLD = new Map<number, string>([
 const SOFT_HYPHEN = 0xad;
 const fold = (ch: string) => FOLD.get(ch.codePointAt(0)!) ?? ch;
 
-export function normalize(src: string): { text: string; map: number[] } {
+export function normalize(src: string, keepLineEndHyphen = false): { text: string; map: number[] } {
   let text = "";
   const map: number[] = [];
   let pendingSpace = -1;
@@ -23,6 +24,7 @@ export function normalize(src: string): { text: string; map: number[] } {
     const raw = src[i]!;
     if (raw.charCodeAt(0) === SOFT_HYPHEN) continue;
     if (raw === "-" && /^\r?\n/.test(src.slice(i + 1, i + 3))) { // hyphen at line end: join the word
+      if (keepLineEndHyphen) { if (pendingSpace >= 0) { text += " "; map.push(pendingSpace); pendingSpace = -1; } text += "-"; map.push(i); }
       i += src[i + 1] === "\r" ? 2 : 1;
       while (i + 1 < src.length && /[ \t]/.test(src[i + 1]!)) i++;
       continue;
@@ -44,8 +46,9 @@ export type SpanCheck =
 export function verifySpan(pageText: string, quote: string): SpanCheck {
   const q = normalize(quote).text;
   if (q.length < 8) return { ok: false, reason: "empty" }; // too short to be evidence
-  const page = normalize(pageText);
-  const at = page.text.indexOf(q);
+  let page = normalize(pageText);
+  let at = page.text.indexOf(q);
+  if (at < 0) { page = normalize(pageText, true); at = page.text.indexOf(q); } // "well-\nknown" read as "well-known"
   if (at < 0) return { ok: false, reason: "not_found" };
   if (page.text.indexOf(q, at + 1) >= 0) return { ok: false, reason: "ambiguous" };
   return { ok: true, start: page.map[at]!, end: page.map[at + q.length - 1]! + 1 };
