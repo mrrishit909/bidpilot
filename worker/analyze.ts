@@ -138,7 +138,8 @@ export async function applyExtraction(
   for (const [key, old] of priorByKey) if (!drafts.has(key)) await db.run("UPDATE requirements SET stale = 1, version = version + 1 WHERE workspace_id = ? AND id = ?", m.ws, old.id);
 
   // 5. Pages the model could not read: flagged for hand review, and the document's text quality is lowered to match.
-  await db.run(`DELETE FROM unreadable_pages WHERE workspace_id = ?1 AND document_id IN
+  // Flags set at upload (run_id 'upload': no text on the page at all) are kept; only earlier analysis flags are replaced.
+  await db.run(`DELETE FROM unreadable_pages WHERE workspace_id = ?1 AND run_id != 'upload' AND document_id IN
     (SELECT id FROM documents WHERE workspace_id = ?1 AND notice_external_id = ?2 AND notice_version = ?3)`, m.ws, m.noticeId, m.noticeVersion);
   let unreadable = 0;
   const docs = new Set<string>();
