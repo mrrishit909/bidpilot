@@ -78,6 +78,7 @@ type Row = {
   filename: string; page_count: number; text_quality: string; doc_version: number; response_due: string | null;
   evidence_id: string | null; assessment: string | null; rationale: string | null; review_status: string | null;
   reviewed_by: string | null; reviewed_at: string | null; assigned_to: string | null; match_version: number | null;
+  evidence_quote: string | null; evidence_quote_status: string | null; match_origin: string | null;
   evidence_title: string | null; evidence_holder: string | null; valid_to_date: string | null;
 };
 
@@ -111,6 +112,7 @@ function shape(r: Row, old: Map<string, { id: string; quote: string; obligation:
       version: r.match_version!, evidence_id: r.evidence_id, evidence_title: r.evidence_title, evidence_holder: r.evidence_holder,
       evidence_valid_to: r.valid_to_date, expired_before_due: expired, assessment: r.assessment, rationale: r.rationale!,
       review_status: r.review_status!, reviewed_by: r.reviewed_by, reviewed_at: r.reviewed_at, assigned_to: r.assigned_to,
+      evidence_quote: r.evidence_quote, evidence_quote_verified: r.evidence_quote_status === "verified", decided_by_rule: r.match_origin === "rule",
     },
     approvable: blocked == null, approval_blocked: blocked,
     // An approved fact needs a human approval AND a supporting assessment that still passes the rules.
@@ -122,7 +124,7 @@ function shape(r: Row, old: Map<string, { id: string; quote: string; obligation:
 export async function listRequirements(db: Sql, ws: string, noticeId: string, version: number, onlyId?: string) {
   const rows = await db.all<Row>(
     `SELECT r.*, d.filename, d.page_count, d.text_quality, d.notice_version AS doc_version, n.response_due,
-       m.evidence_id, m.assessment, m.rationale, m.review_status, m.reviewed_by, m.reviewed_at, m.assigned_to, m.version AS match_version,
+       m.evidence_id, m.assessment, m.rationale, m.review_status, m.reviewed_by, m.reviewed_at, m.assigned_to, m.version AS match_version, m.evidence_quote, m.evidence_quote_status, m.origin AS match_origin,
        e.title AS evidence_title, e.holder AS evidence_holder, e.valid_to_date
      FROM requirements r
      JOIN documents d ON d.workspace_id = r.workspace_id AND d.id = r.document_id
@@ -156,6 +158,7 @@ export async function buildSnapshot(db: Sql, ws: string, noticeId: string, versi
   const names = new Map((await db.all<{ id: string; display_name: string }>("SELECT id, display_name FROM members WHERE workspace_id = ?", ws)).map((m) => [m.id, m.display_name]));
   const name = (id: string | null | undefined) => (id ? names.get(id) ?? id : null);
   const profile = await db.first<{ legal_name: string }>("SELECT legal_name FROM company_profile WHERE workspace_id = ?", ws);
+  const ws_kind = await db.first<{ kind: string }>("SELECT kind FROM workspaces WHERE id = ?", ws);
   const rows = (await listRequirements(db, ws, noticeId, version)).map((r) => {
     const m = r.match;
     const status = r.change === "deleted" ? "deleted" : r.ignored ? "ignored" : r.approved_fact ? "approved_fact" : m ? "open_gap" : "not_assessed";
@@ -176,7 +179,8 @@ export async function buildSnapshot(db: Sql, ws: string, noticeId: string, versi
   });
   const count = (s: string) => rows.filter((r) => r.status === s).length;
   return {
-    label: "Synthetic sample. " + RECORDED_LABEL + ".",
+    // A pilot export must not carry the sample's wording, and the sample must never read as live.
+    label: ws_kind?.kind === "pilot" ? "Pilot workspace. Drafted with AI assistance, reviewed by the people named." : "Synthetic sample. " + RECORDED_LABEL + ".",
     notice: { id: noticeId, ...notice }, superseded: versions.filter((v) => v.version < version),
     prepared_for: profile?.legal_name ?? null, created_by: name(by), created_at: at,
     summary: { total: rows.length, approved_facts: count("approved_fact"), open_gaps: count("open_gap"), gaps_without_owner: rows.filter((r) => r.status === "open_gap" && !r.owner).length,
