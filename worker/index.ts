@@ -585,7 +585,7 @@ app.post("/api/evidence", async (c) => {
   const s = c.var.s, no = pilotEditor(c);
   if (no) return no;
   const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
-  const b = await body(c, z.object({ kind: z.enum(["certification", "past_performance", "policy", "record", "resume"]), title: z.string().trim().min(1).max(200),
+  const b = await body(c, z.object({ kind: z.enum(["certification", "clearance", "insurance", "past_performance", "policy", "record", "resume"]), title: z.string().trim().min(1).max(200),
     holder: z.string().trim().max(200).nullable().optional(), body: z.string().trim().min(1).max(4000), valid_from_date: date, valid_to_date: date }));
   if (!b.ok) return b.res;
   if (((await s.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM evidence_items WHERE workspace_id = ?", s.ws))?.n ?? 0) >= 200) return fail(c, 422, "quota", "This workspace already holds 200 evidence items.");
