@@ -147,3 +147,9 @@ it("pages the model could not read are stored and lower the document's text qual
   await applyExtraction(d, { ...meta, noticeVersion: 2, runId: "r2b" }, { obligations: [], unreadable_pages: [] }, mkId);
   expect(d.raw.prepare("SELECT COUNT(*) AS n FROM unreadable_pages").get()).toEqual({ n: 0 });
 });
+
+it("csv: negative numbers are data, formulas are neutralised", () => {
+  expect(csvCell(-5)).toBe("-5");
+  expect(csvCell("-12.50")).toBe("-12.50");
+  expect(csvCell("-1+cmd")).toBe("'-1+cmd");
+});

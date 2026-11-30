@@ -78,3 +78,10 @@ describe("span verification", () => {
     expect(verifySpan("shall comply. Vendor shall comply.", "shall comply")).toEqual({ ok: false, reason: "ambiguous" });
   });
 });
+
+describe("spine fixes", () => {
+  it("a real compound split across lines still matches", () => {
+    const r = verifySpan("The system must be well-\nknown to the help desk staff.", "must be well-known to the help desk");
+    expect(r.ok).toBe(true);
+  });
+});
