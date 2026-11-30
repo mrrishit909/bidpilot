@@ -1,0 +1,57 @@
+# BidPilot
+
+A workspace for a small IT services contractor deciding whether to keep staff on a bid after an amendment lands. It lists every obligation in a solicitation with the page it came from, marks what an amendment changed, added or deleted, shows whether the company file supports each one, and exports a reviewed compliance matrix and a printable bid brief. It never submits an offer.
+
+This build is a thin working journey in **fixture mode**. All data is synthetic: the agency, the solicitation, the vendor and every person named are fictional.
+
+## Quick start (demo mode, no accounts, no API key)
+
+Needs Node 24 or later.
+
+```
+npm install
+npm run preview        # builds, applies local D1 migrations, serves http://localhost:8787
+```
+
+Open http://localhost:8787, press "Show what Amendment 0002 changed", then open the sample dossier. `npm run dev` does the same with a rebuild on change. The first run creates `.dev.vars` with a random local `SESSION_SECRET`; see `.env.example` for the variable names.
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Vite build in watch mode plus `wrangler dev` with local D1 on port 8787 |
+| `npm run build` | Static frontend to `dist/` |
+| `npm run preview` | Production build served by the Worker locally |
+| `npm run migrate:local` | Applies `migrations/` to the local D1 |
+| `npm run seed` | Against a running local server: starts a demo workspace, resets it, checks both seeds match |
+| `npm run fixture` | Regenerates `fixtures/synthetic-case.json` from `scripts/build-fixture.mjs` |
+| `npm test` | Vitest: ledger, span check, pipeline, API, diff |
+| `npm run e2e` | Playwright on Chromium and WebKit against the built app; also writes `evidence/*.png` |
+| `npm run typecheck` | `tsc --noEmit` |
+
+## What is fixture and what is live
+
+| Part | In this build |
+|---|---|
+| Solicitation, amendments, page text, evidence library, people | Fixture. Hand-written synthetic case in `fixtures/synthetic-case.json`. |
+| The 43-row matrix and its evidence assessments | Fixture. Written by hand to stand in for model output, and labeled "Recorded example, not a live analysis" on screen. |
+| Analysis of Amendment 0001 | Recorded. `fixtures/recorded-extraction.json` was written by hand in the model's output format and is replayed through the real pipeline. It includes one quote that is not on the page and a page with an embedded instruction. |
+| Quote verification, highlight offsets | Real. Computed by `worker/spans.ts` at seed time and on every analysis; the fixture cannot mark its own quotes as verified. |
+| Amendment diff and the list of changes on the landing page | Real. Computed in the browser from the two clause texts (`src/diff.ts`). |
+| Approval rules, role checks, optimistic concurrency, audit log, export snapshots, CSV | Real, in `worker/`, stored in D1. |
+| Claude API call | Written, not exercised. `worker/meter.ts` is the only module that calls the SDK. It runs only for a pilot workspace with `ANTHROPIC_API_KEY` set. No call has been made and nothing has been spent. |
+| SAM.gov and USAspending refresh | Not built. The source list shows "not connected", plus one synthetic failed refresh so the failure state can be seen. |
+| Pilot sign-in, uploads, evidence editing, share links, deployment | Not built. |
+
+To enable live mode later: create a pilot workspace and sign-in path, set `ANTHROPIC_API_KEY` and `SESSION_SECRET` with `wrangler secret put`, confirm the model IDs and prices in `worker/meter.ts`, and run one smoke call inside the smoke budget. The public demo stays recorded either way.
+
+## Layout
+
+```
+worker/      Hono API: index.ts (routes), domain.ts (seed, views, export, job), analyze.ts, spans.ts, meter.ts, lib.ts
+src/         React frontend, plain CSS, no UI kit
+fixtures/    Synthetic case and recorded extraction
+migrations/  Numbered D1 migrations
+e2e/         Playwright journey and screenshots
+docs/API.md  Endpoint contract
+```
+
+Fonts: Spectral and Source Sans 3, Latin subsets, self-hosted under the SIL Open Font License (`public/fonts/OFL.txt`). The app makes no third-party requests.
