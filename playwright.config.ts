@@ -14,7 +14,9 @@ export default defineConfig({
     { name: "webkit", use: { ...devices["Desktop Safari"], viewport: { width: 1440, height: 900 } } },
   ],
   webServer: {
-    command: `node scripts/ensure-dev-vars.mjs && npm run build && npm run migrate:local && wrangler dev --port ${PORT}`,
+    // A fresh local database for every run, kept apart from the one `npm run dev` uses: the demo cap (400 workspaces)
+    // and the rate limits are real, and a database that outlives test runs would eventually trip them.
+    command: `node scripts/ensure-dev-vars.mjs && npm run build && rm -rf .wrangler/e2e && wrangler d1 migrations apply bidpilot --local --persist-to .wrangler/e2e && wrangler dev --port ${PORT} --persist-to .wrangler/e2e`,
     url: `http://localhost:${PORT}/`, reuseExistingServer: false, timeout: 120_000,
   },
 });

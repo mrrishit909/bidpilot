@@ -360,7 +360,7 @@ function makePdf(pages: string[]): Buffer {
 
 test("pilot: sign in with an invite code, upload a PDF, see why live analysis is off", async ({ page }) => {
   // The operator script creates the workspace in the same local D1 the server uses and prints the code once.
-  const out = execFileSync("node", ["scripts/create-pilot.mjs", "Harbourline IT Services (test)", "Test Owner"], { encoding: "utf8" });
+  const out = execFileSync("node", ["scripts/create-pilot.mjs", "Harbourline IT Services (test)", "Test Owner"], { encoding: "utf8", env: { ...process.env, BIDPILOT_PERSIST: ".wrangler/e2e" } });
   const ws = /Workspace ID:\s+(\S+)/.exec(out)![1]!, code = /Invite code:\s+(\S+)/.exec(out)![1]!;
   const pdfjs: string[] = [];
   page.on("request", (r) => { if (/\/assets\/pdf/.test(r.url())) pdfjs.push(r.url()); });

@@ -284,7 +284,7 @@ dialog::backdrop{background:rgba(20,33,58,.5)}
   .menu summary::-webkit-details-marker{display:none}
   .menu summary::after{content:"\25BE";margin-left:6px}
   .menu[open] summary::after{content:"\25B4"}
-  .menu .who{position:absolute;left:0;right:0;top:100%;z-index:3;background:var(--ink);padding:8px 16px 12px;display:grid;gap:8px;justify-content:stretch}
+  .menu .who{position:absolute;left:0;right:0;top:100%;z-index:3;background:var(--ink);padding:8px 16px 12px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
   .menu .who label,.menu .who select{width:100%}
   .d-head{padding:10px 0 8px;gap:8px}
   .d-head h1{font-size:20px;line-height:24px;margin:0}
@@ -394,3 +394,10 @@ dialog::backdrop{background:rgba(20,33,58,.5)}
 /* one rule under a page head, not two */
 .p-head+.filters{border-top:0}
 .sec>.acts{border-top:0;padding-top:0}
+@media (max-width:359px){
+  /* 320px reflow: the navigation wraps to a second row instead of scrolling sideways */
+  .top nav{flex-wrap:wrap;overflow:visible;justify-content:flex-start}
+}
+/* Visually hidden text inside the scrolling tool row is absolutely positioned: the row must be its containing block,
+   or that text escapes the row's clipping and widens the page. */
+.toolrow{position:relative}
