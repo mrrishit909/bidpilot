@@ -4,9 +4,9 @@ import { z } from "zod";
 import fixture from "../fixtures/synthetic-case.json";
 import recorded from "../fixtures/recorded-extraction.json";
 import recordedMatching from "../fixtures/recorded-matching.json";
-import { Extraction, EXTRACT_SYSTEM, PROMPT_VERSION, applyExtraction, expiredBeforeDue, extractUser } from "./analyze";
+import { Extraction, EXTRACT_SYSTEM, PROMPT_VERSION, applyExtraction, deadlineOnPage, expiredBeforeDue, extractUser } from "./analyze";
 import { csv, sha256Hex, type d1 } from "./lib";
-import { MATCH_PROMPT_VERSION, MATCH_SYSTEM, Matching, applyMatches, matchInputs, matchUser, type MatchCounts } from "./match";
+import { EXPIRING_KINDS, MATCH_PROMPT_VERSION, MATCH_SYSTEM, Matching, applyMatches, matchInputs, matchUser, type MatchCounts } from "./match";
 import { PaidCallRefused, meteredClaude } from "./meter";
 import { verifySpan } from "./spans";
 
@@ -40,8 +40,10 @@ export async function seedDemo(db: Sql, ws: string): Promise<Record<string, numb
   }));
   // Spans are computed here, by the same check a live result passes through. The fixture cannot assert its own verification.
   const requirements = f.requirements.map((r) => {
-    const span = verifySpan(textOf.get(`${r.document_id}|${r.page_no}`) ?? "", r.quote);
+    const page = textOf.get(`${r.document_id}|${r.page_no}`) ?? "", span = verifySpan(page, r.quote);
+    const deadline_status = deadlineOnPage(r.deadline, r.quote, page);
     return { ...r, notice_external_id: f.clause_sample.notice, span_start: span.ok ? span.start : null, span_end: span.ok ? span.end : null,
+      span_count: span.ok ? span.count : null, deadline_status, deadline: deadline_status === "verified" ? r.deadline : null,
       span_status: span.ok ? "verified" : span.reason, classification: span.ok ? r.classification : "uncertain",
       origin: "model", run_id: "fixture", model: recorded.model, prompt_version: PROMPT_VERSION };
   });
@@ -54,7 +56,7 @@ export async function seedDemo(db: Sql, ws: string): Promise<Record<string, numb
     pages: await load("pages", ["document_id", "page_no", "text"], f.pages),
     evidence: await load("evidence_items", ["id", "kind", "title", "holder", "body", "valid_from_date", "valid_to_date"], f.evidence),
     requirements: await load("requirements", ["id", "notice_external_id", "notice_version", "document_id", "page_no", "span_start", "span_end", "span_status", "quote", "obligation",
-      "responsible_party", "deadline", "classification", "change", "supersedes_id", "origin", "run_id", "model", "prompt_version"], requirements),
+      "responsible_party", "deadline", "classification", "change", "supersedes_id", "origin", "run_id", "model", "prompt_version", "span_count", "deadline_status"], requirements),
     matches: await load("matches", ["requirement_id", "evidence_id", "assessment", "rationale", "origin", "run_id", "assigned_to"],
       f.matches.map((m) => ({ ...m, origin: "model", run_id: "fixture" }))),
   };
@@ -79,6 +81,7 @@ type Row = {
   evidence_id: string | null; assessment: string | null; rationale: string | null; review_status: string | null;
   reviewed_by: string | null; reviewed_at: string | null; assigned_to: string | null; match_version: number | null;
   evidence_quote: string | null; evidence_quote_status: string | null; match_origin: string | null;
+  span_count: number | null; deadline_status: string | null; conflicts: string | null; evidence_kind: string | null;
   evidence_title: string | null; evidence_holder: string | null; valid_to_date: string | null;
 };
 
@@ -86,6 +89,8 @@ export type Requirement = ReturnType<typeof shape>;
 
 function shape(r: Row, old: Map<string, { id: string; quote: string; obligation: string; deadline: string | null; document_id: string; page_no: number; notice_version: number }>) {
   const expired = r.assessment != null && expiredBeforeDue(r.valid_to_date, r.response_due);
+  // Evidence of a kind that lapses, with no validity date on file, is never full support.
+  const undated = r.assessment === "supports" && r.evidence_kind != null && EXPIRING_KINDS.has(r.evidence_kind) && !r.valid_to_date;
   const ignored = r.ignored_by != null;
   const verified = r.span_status === "verified";
   // The only route to an approved fact. Code decides this; the model and the fixture cannot.
@@ -96,13 +101,16 @@ function shape(r: Row, old: Map<string, { id: string; quote: string; obligation:
     : !verified ? "The quoted passage was not verified against the page."
     : r.assessment !== "supports" ? "The company file does not support this requirement, so it cannot be approved as a fact. Assign the gap instead."
     : expired ? "The evidence expires before the offer is due."
+    : undated ? "The evidence has no validity date on file, so it cannot be approved as full support."
     : null;
-  const status = r.change === "deleted" ? "deleted" : r.assessment == null ? "not_assessed" : r.assessment === "supports" && !expired ? "supported" : r.assigned_to ? "gap" : "unassigned";
+  const status = r.change === "deleted" ? "deleted" : r.assessment == null ? "not_assessed" : r.assessment === "supports" && !expired && !undated ? "supported" : r.assigned_to ? "gap" : "unassigned";
   return {
     id: r.id, notice_id: r.notice_external_id, notice_version: r.notice_version, version: r.version,
     obligation: r.obligation, reviewer_edit: r.reviewer_edit, quote: r.quote,
     classification: r.classification, change: r.change, responsible_party: r.responsible_party, deadline: r.deadline,
-    span: verified ? { start: r.span_start!, end: r.span_end! } : null, span_status: r.span_status,
+    span: verified ? { start: r.span_start!, end: r.span_end! } : null, span_status: r.span_status, span_count: r.span_count ?? (verified ? 1 : 0),
+    deadline_dropped: r.deadline_status === "not_found",
+    conflicts: (r.conflicts ? JSON.parse(r.conflicts) : []) as { id: string; reason: string }[],
     source: { document_id: r.document_id, filename: r.filename, page_no: r.page_no, page_count: r.page_count, text_quality: r.text_quality, notice_version: r.doc_version },
     supersedes: r.supersedes_id ? old.get(r.supersedes_id) ?? null : null,
     ignored: ignored ? { by: r.ignored_by!, at: r.ignored_at } : null, stale: r.stale === 1,
@@ -112,7 +120,7 @@ function shape(r: Row, old: Map<string, { id: string; quote: string; obligation:
       version: r.match_version!, evidence_id: r.evidence_id, evidence_title: r.evidence_title, evidence_holder: r.evidence_holder,
       evidence_valid_to: r.valid_to_date, expired_before_due: expired, assessment: r.assessment, rationale: r.rationale!,
       review_status: r.review_status!, reviewed_by: r.reviewed_by, reviewed_at: r.reviewed_at, assigned_to: r.assigned_to,
-      evidence_quote: r.evidence_quote, evidence_quote_verified: r.evidence_quote_status === "verified", decided_by_rule: r.match_origin === "rule",
+      evidence_quote: r.evidence_quote, evidence_quote_verified: (r.evidence_quote_status ?? "").startsWith("verified"), validity_date_missing: undated, decided_by_rule: r.match_origin === "rule",
     },
     approvable: blocked == null, approval_blocked: blocked,
     // An approved fact needs a human approval AND a supporting assessment that still passes the rules.
@@ -125,7 +133,7 @@ export async function listRequirements(db: Sql, ws: string, noticeId: string, ve
   const rows = await db.all<Row>(
     `SELECT r.*, d.filename, d.page_count, d.text_quality, d.notice_version AS doc_version, n.response_due,
        m.evidence_id, m.assessment, m.rationale, m.review_status, m.reviewed_by, m.reviewed_at, m.assigned_to, m.version AS match_version, m.evidence_quote, m.evidence_quote_status, m.origin AS match_origin,
-       e.title AS evidence_title, e.holder AS evidence_holder, e.valid_to_date
+       e.title AS evidence_title, e.holder AS evidence_holder, e.valid_to_date, e.kind AS evidence_kind
      FROM requirements r
      JOIN documents d ON d.workspace_id = r.workspace_id AND d.id = r.document_id
      JOIN notices n ON n.workspace_id = r.workspace_id AND n.external_id = r.notice_external_id AND n.version = r.notice_version
@@ -254,14 +262,15 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
     let matching: MatchCounts | null = null, matching_error: string | null = null;
     try {
       const todo = await matchInputs(db, ws, input.notice_id, input.version);
-      const due = await db.first<{ response_due: string | null }>("SELECT response_due FROM notices WHERE workspace_id = ? AND external_id = ? AND version = ?", ws, input.notice_id, input.version);
+      const due = await db.first<{ response_due: string | null; response_due_tz: string | null }>("SELECT response_due, response_due_tz FROM notices WHERE workspace_id = ? AND external_id = ? AND version = ?", ws, input.notice_id, input.version);
       const asked = todo.filter((t) => t.candidates.length);
       let out: Matching = { assessments: [] };
       if (!live) out = Matching.parse({ assessments: recordedMatching.assessments.flatMap((a) => {
         const t = todo.find((x) => x.quote === a.requirement_quote);          // the recording names requirements by their quote; IDs are assigned at run time
         return t ? [{ requirement_id: t.id, evidence_id: a.evidence_id, assessment: a.assessment, evidence_quote: a.evidence_quote, rationale: a.rationale }] : [];
       }) });
-      else if (asked.length) out = await metered({ runId: `${runId}:match`, purpose: "match", promptVersion: MATCH_PROMPT_VERSION, system: MATCH_SYSTEM, user: matchUser(asked), schema: Matching, maxTokens: 6000 });
+      else if (asked.length) out = await metered({ runId: `${runId}:match`, purpose: "match", promptVersion: MATCH_PROMPT_VERSION, system: MATCH_SYSTEM,
+        user: matchUser(asked, due?.response_due ? `${due.response_due}${due.response_due_tz ? ` (${due.response_due_tz})` : ""}` : null), schema: Matching, maxTokens: 6000 });
       if ((await getJob(db, ws, id))?.status !== "running") return;
       matching = await applyMatches(db, { ws, runId: `${runId}:match`, responseDue: due?.response_due ?? null }, out, todo);
     } catch (e) { matching_error = failureCode(e); }
