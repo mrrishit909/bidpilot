@@ -41,6 +41,12 @@ export function useApi<T>(path: string | null): Loaded<T> {
   return { data: fresh ? st.data : null, error: fresh ? st.error : null, loading: fresh ? st.loading : !!path, reload, set };
 }
 
+export function useMedia(q: string): boolean {
+  const [m, setM] = useState(() => matchMedia(q).matches);
+  useEffect(() => { const l = matchMedia(q); const f = () => setM(l.matches); l.addEventListener("change", f); return () => l.removeEventListener("change", f); }, [q]);
+  return m;
+}
+
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
 
 export type Member = { id: string; display_name: string; role: "owner" | "reviewer" | "reader" };
@@ -52,10 +58,11 @@ const TZ: Record<string, string> = { "America/New_York": "ET", "America/Chicago"
 const utc = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o });
 
 // Due dates are wall time as published. They are formatted as written, never converted to the reader's zone.
-export function fmtDue(due: string | null, tz: string | null, hasTime: number | boolean): string {
+// short: no weekday or year, for the one-line due box on a phone.
+export function fmtDue(due: string | null, tz: string | null, hasTime: number | boolean, short = false): string {
   if (!due) return "No date stated";
   const d = new Date(due.length <= 10 ? due + "T00:00Z" : due + "Z");
-  const day = utc({ weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(d);
+  const day = utc(short ? { month: "short", day: "numeric" } : { weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(d);
   return hasTime ? `${day}, ${utc({ hour: "numeric", minute: "2-digit" }).format(d)} ${tz ? TZ[tz] ?? tz : "(zone not stated)"}` : day;
 }
 export const fmtDate = (iso: string | null) => (iso ? utc({ month: "short", day: "numeric", year: "numeric" }).format(new Date(iso.length <= 10 ? iso + "T00:00Z" : iso)) : "never");

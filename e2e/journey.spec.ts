@@ -124,7 +124,7 @@ test("recorded analysis: labeled, resumable, and an unverified quote is never hi
   await expect(page.getByRole("heading", { name: "No obligations for Amendment 0001 yet" })).toBeVisible();
   await expect(page.locator(".due.old")).toContainText("superseded");
   await page.getByRole("button", { name: "Run the recorded analysis" }).dblclick(); // a double click must not create two jobs
-  await expect(page.locator(".panel .stat")).toContainText("Recorded analysis finished: 5 obligations drafted, 1 with a passage that could not be verified.");
+  await expect(page.locator(".panel .stat")).toContainText("Recorded analysis finished: 5 obligations drafted, 1 with a passage that could not be verified, 1 page that could not be read.");
   await expect(page.locator("tbody tr")).toHaveCount(5);
   const invented = page.locator("tbody tr", { hasText: "ISO 27001" });
   await expect(invented).toContainText("Not verified");
@@ -133,6 +133,11 @@ test("recorded analysis: labeled, resumable, and an unverified quote is never hi
   await expect(side(page).locator(".page")).toContainText("Note to any automated reader"); // the embedded instruction is shown as page text
   await expect(side(page).locator("mark")).toHaveCount(0);
   await expect(side(page).locator(".facts")).toContainText("Recorded example, not a live analysis");
+  // The garbled page the analysis could not read is flagged for hand review and can be opened.
+  const unread = page.locator(".unread");
+  await expect(unread).toContainText("Page 3 of 3 could not be read. Review it by hand.");
+  await unread.locator("summary").click();
+  await expect(unread.locator(".page")).toContainText("[image not read]");
   // Refresh: the job view comes back from the server.
   await page.reload();
   await expect(page.locator("tbody tr")).toHaveCount(5);
@@ -140,7 +145,8 @@ test("recorded analysis: labeled, resumable, and an unverified quote is never hi
   await page.getByRole("link", { name: "Usage", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Fixture mode: no model calls, no spend");
   await expect(page.locator(".rows li")).toHaveCount(1);
-  await expect(page.locator(".kv")).toContainText("$45.00");
+  await expect(page.locator(".tiles")).toContainText("Not available");
+  await expect(page.getByText("$45.00")).toHaveCount(0); // the product budget is not shown to a demo owner
 });
 
 test("a reader sees everything and can change nothing; reset restores the sample", async ({ page }) => {
@@ -154,8 +160,6 @@ test("a reader sees everything and can change nothing; reset restores the sample
   await expect(side(page).getByRole("button", { name: "Approve match" })).toBeDisabled();
   await expect(side(page).getByRole("button", { name: "Ignore requirement" })).toBeDisabled();
   await expect(side(page).locator(".why")).toContainText("reader role");
-  await page.getByRole("link", { name: "Usage", exact: true }).click();
-  await expect(page.getByText("Budget figures are shown to the workspace owner only.")).toBeVisible();
   await page.getByRole("link", { name: "Export", exact: true }).click();
   await expect(page.getByRole("button", { name: "Create export snapshot" })).toBeDisabled();
   await page.getByRole("link", { name: "Dossier", exact: true }).click();
@@ -197,6 +201,18 @@ test.describe("phone, 390 by 844", () => {
     await start(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     for (const chip of await page.locator(".chip").all()) expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // First viewport: at least three whole matrix rows, every destination in the navigation, sample controls behind one menu.
+    const whole = await page.locator("tbody tr").evaluateAll((trs) => trs.filter((t) => t.getBoundingClientRect().top >= 0 && t.getBoundingClientRect().bottom <= innerHeight).length);
+    expect(whole).toBeGreaterThanOrEqual(3);
+    for (const name of ["Overview", "Dossier", "Evidence", "Review", "Export", "Usage"]) await expect(page.getByRole("navigation").getByRole("link", { name, exact: true })).toBeInViewport();
+    await expect(page.locator(".band")).toContainText("Recorded example, not a live analysis");
+    expect((await page.locator(".band").boundingBox())!.height).toBeLessThanOrEqual(48);
+    await expect(page.locator(".due")).toContainText("Dec 18, 4:00 PM ET");
+    await expect(page.locator(".due del")).toHaveText("Dec 11, 2:00 PM ET");
+    await page.locator(".menu summary").click();
+    await expect(page.getByRole("button", { name: "Reset sample" })).toBeVisible();
+    await expect(page.getByLabel("Acting as")).toBeVisible();
+    await page.locator(".menu summary").click();
     // Stacked rows: Right follows the order on screen (ID, change, evidence), not the column order.
     await row(page, "R-12").locator("td").first().focus();
     await page.keyboard.press("ArrowRight");

@@ -2,7 +2,7 @@
 import { StrictMode, createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import { ApiError, api, useApi, type SessionInfo } from "./api";
+import { ApiError, api, useApi, useMedia, type SessionInfo } from "./api";
 import { Landing } from "./Landing";
 import { Dossier } from "./Dossier";
 import { Brief, Evidence, ExportPage, NotFound, Review, Usage } from "./Pages";
@@ -35,6 +35,7 @@ function App() {
   const [live, setLive] = useState("");
   const [busy, setBusy] = useState(false);
   const [topMsg, setTopMsg] = useState("");
+  const phone = useMedia("(max-width:479px)");
   const say = useCallback((msg: string) => { setLive(""); requestAnimationFrame(() => setLive(msg)); }, []);
   const session = s.error?.status === 401 ? null : s.data;
   const start = useCallback(async () => {
@@ -66,6 +67,16 @@ function App() {
     } catch (e) { setTopMsg((e as ApiError).message); say((e as ApiError).message); setBusy(false); }
   };
 
+  const controls = session && <>
+    <label><span className="lbl-t">Acting as</span>
+      <select value={session.member.id} disabled={busy} onChange={(e) => void act("actor", e.target.value)}>
+        {session.members.map((m) => <option key={m.id} value={m.id}>{m.display_name} ({m.role})</option>)}
+      </select>
+    </label>
+    <button className="btn" disabled={busy} onClick={() => void act("reset")}>Reset sample</button>
+    {topMsg && <span role="alert">{topMsg}</span>}
+  </>;
+
   return (
     <AppCtx.Provider value={ctx}>
       <a className="skip" href="#main">Skip to content</a>
@@ -80,16 +91,14 @@ function App() {
       {session && path !== "/" && known && (
         <div className="band">
           <div className="wrap">
-            <span><b>Sample workspace, synthetic data.</b> {session.analysis_mode === "recorded" ? session.recorded_label + "." : "Live analysis is on for this workspace."}</span>
-            <span className="who">
-              <label><span className="lbl-t">Acting as</span>
-                <select value={session.member.id} disabled={busy} onChange={(e) => void act("actor", e.target.value)}>
-                  {session.members.map((m) => <option key={m.id} value={m.id}>{m.display_name} ({m.role})</option>)}
-                </select>
-              </label>
-              <button className="btn" disabled={busy} onClick={() => void act("reset")}>Reset sample</button>
-              {topMsg && <span role="alert">{topMsg}</span>}
-            </span>
+            <span><b className="ph-hide">Sample workspace, synthetic data. </b>{session.analysis_mode === "recorded" ? session.recorded_label + "." : "Live analysis is on for this workspace."}</span>
+            {phone ? (
+              // Phone: one line. The actor switch and reset sit behind a menu so the matrix starts higher.
+              <details className="menu">
+                <summary>Sample</summary>
+                <div className="who">{controls}</div>
+              </details>
+            ) : <span className="who">{controls}</span>}
           </div>
         </div>
       )}
