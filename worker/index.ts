@@ -17,7 +17,9 @@ const DEMO_TTL_MS = 24 * 3600 * 1000;
 const MAX_DEMO_WORKSPACES = 400;   // refuse new demos beyond this until old ones expire
 const MAX_BODY = 16 * 1024;
 const APP_ROUTES = /^\/(|dossier|evidence|review|export|usage|brief\/[A-Za-z0-9_-]{1,64})$/;
-const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" };
+// Same policy public/_headers gives static files; the shell is rebuilt by the Worker, so it is set here too.
+const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" };
 
 const fail = (c: C, status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 500 | 503, code: string, message: string, extra: object = {}) =>
   c.json({ error: { code, message, ...extra } }, status);

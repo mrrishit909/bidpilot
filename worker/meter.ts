@@ -107,8 +107,10 @@ export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KE
     throw e;
   }
   const u = res.usage;
-  const inTok = u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-  const costNano = inTok * price.in + u.output_tokens * price.out;
+  const cw = u.cache_creation_input_tokens ?? 0, cr = u.cache_read_input_tokens ?? 0;
+  const inTok = u.input_tokens + cw + cr;
+  // No caching is requested today. If it ever appears in usage, bill writes at the dearest (1 hour, 2x) rate and reads at 0.1x.
+  const costNano = u.input_tokens * price.in + cw * price.in * 2 + Math.ceil(cr * price.in / 10) + u.output_tokens * price.out;
   await settle(db, a.runId, reservedNano, costNano, { input: inTok, output: u.output_tokens, stop: res.stop_reason, requestId: res._request_id ?? null });
 
   const base = { runId: a.runId, costNano };
