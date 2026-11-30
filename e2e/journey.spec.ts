@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -10,7 +11,9 @@ const start = async (page: Page, to = "/dossier") => {
   await expect(page.getByRole("grid")).toBeVisible();
 };
 
-test("demo journey: amendment diff, source passage, gap assignment, approval, CSV and printable brief", async ({ page }) => {
+test("demo journey: amendment diff, source passage, gap assignment, approval, CSV and printable brief", async ({ page, browser }) => {
+  const pdfjs: string[] = [];
+  page.on("request", (r) => { if (/\/assets\/pdf/.test(r.url())) pdfjs.push(r.url()); });
   // Landing: the diff control works and the change list is derived from it.
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Amendment 0002 rewrote this clause");
@@ -106,6 +109,23 @@ test("demo journey: amendment diff, source passage, gap assignment, approval, CS
   expect(lines.filter((l) => l.includes("Approved fact"))).toHaveLength(3);
   expect(line("R-41")).toContain("Deleted by amendment");
 
+  // Share link: opens the brief without a session, and stops working when revoked.
+  await page.getByRole("button", { name: "Create share link (7 days)" }).click();
+  const url = await page.getByLabel("Link to copy").inputValue();
+  expect(url).toMatch(/\/shared\/[A-Za-z0-9_-]{43}$/);
+  const stranger = await browser.newContext();
+  const guest = await stranger.newPage();
+  const shared = await guest.goto(url);
+  expect(shared!.headers()["x-robots-tag"]).toBe("noindex");
+  await expect(guest.getByRole("heading", { level: 1 })).toHaveText("Managed IT Service Desk and End-User Support");
+  await expect(guest.getByText("Shared read-only copy.")).toBeVisible();
+  await expect(guest.locator('tr[data-row="R-12"]')).toContainText("Halima Oyelaran-Whitfield");
+  await page.getByRole("button", { name: "Revoke share link" }).click();
+  await expect(page.locator("[data-export]")).toContainText("Its share link was revoked.");
+  await guest.reload();
+  await expect(guest.getByRole("heading", { level: 1 })).toHaveText("This link no longer works");
+  await stranger.close();
+
   // The printable brief.
   await page.getByRole("link", { name: "Open printable brief" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Managed IT Service Desk and End-User Support");
@@ -113,7 +133,9 @@ test("demo journey: amendment diff, source passage, gap assignment, approval, CS
   await expect(page.locator('tr[data-row="R-12"]')).toContainText("Halima Oyelaran-Whitfield");
   await expect(page.locator(".sum li")).toHaveCount(5);
   await expect(page.locator(".sum li").first()).toContainText("moved from Fri, Dec 11, 2026, 2:00 PM ET by Amendment 0002");
+  expect(pdfjs).toEqual([]); // pdf.js is never fetched on the landing page or anywhere in the sample journey
   await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".phead")).toBeVisible(); // the running head exists only in print
   await expect(page.locator(".brief-bar")).toBeHidden();
   await expect(page.locator("header.top")).toBeHidden();
 });
@@ -125,7 +147,13 @@ test("recorded analysis: labeled, resumable, and an unverified quote is never hi
   await expect(page.locator(".due.old")).toContainText("superseded");
   await page.getByRole("button", { name: "Run the recorded analysis" }).dblclick(); // a double click must not create two jobs
   await expect(page.locator(".panel .stat")).toContainText("Recorded analysis finished: 5 obligations drafted, 1 with a passage that could not be verified, 1 page that could not be read.");
+  await expect(page.locator(".panel .stat")).toContainText("4 evidence matches proposed, 1 claim of support refused because its evidence quote was not found.");
   await expect(page.locator("tbody tr")).toHaveCount(5);
+  // The recorded matching claimed support with a quote that is not in the evidence item: shown as a gap, never as support.
+  await page.locator("tbody tr", { hasText: "Identify remote positions" }).locator("td").first().click();
+  await expect(side(page).locator(".facts")).toContainText("NOT found in the item");
+  await expect(side(page).locator(".facts")).toContainText("Set by rule");
+  await expect(side(page).getByRole("button", { name: "Approve match" })).toBeDisabled();
   const invented = page.locator("tbody tr", { hasText: "ISO 27001" });
   await expect(invented).toContainText("Not verified");
   await invented.locator("td").first().click();
@@ -260,4 +288,102 @@ test("axe finds no WCAG A or AA violations on the main screens", async ({ page }
     await expect(page.getByRole("heading", { level: 1 })).toContainText(h);
     await scan(link);
   }
+});
+
+// A real PDF with a text layer, built by hand so the test needs no fixture file. One page per entry; an empty entry is a blank page.
+function makePdf(pages: string[]): Buffer {
+  const objs: string[] = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  const kids: string[] = [];
+  for (const text of pages) {
+    const lines = text.match(/.{1,80}(\s|$)/g) ?? [];
+    const stream = lines.length ? `BT /F1 11 Tf 50 740 Td 14 TL ${lines.map((l) => `(${l.trim().replace(/[\\()]/g, "\\$&")}) Tj T*`).join(" ")} ET` : "";
+    objs.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objs.length} 0 R >>`);
+    kids.push(`${objs.length} 0 R`);
+  }
+  objs[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${kids.length} >>`;
+  let out = "%PDF-1.4\n";
+  const offsets = objs.map((o, i) => { const at = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+test("pilot: sign in with an invite code, upload a PDF, see why live analysis is off", async ({ page }) => {
+  // The operator script creates the workspace in the same local D1 the server uses and prints the code once.
+  const out = execFileSync("node", ["scripts/create-pilot.mjs", "Harbourline IT Services (test)", "Test Owner"], { encoding: "utf8" });
+  const ws = /Workspace ID:\s+(\S+)/.exec(out)![1]!, code = /Invite code:\s+(\S+)/.exec(out)![1]!;
+  const pdfjs: string[] = [];
+  page.on("request", (r) => { if (/\/assets\/pdf/.test(r.url())) pdfjs.push(r.url()); });
+
+  await page.goto("/login");
+  await page.getByLabel("Workspace ID").fill(ws);
+  await page.getByLabel("Invite code").fill("definitely-not-the-code");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "do not match" })).toBeVisible();
+  await page.getByLabel("Invite code").fill(code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No solicitations yet");
+  await expect(page.locator(".band")).toContainText("Live analysis is off: no Claude API key is bound to this deployment.");
+  expect(pdfjs).toEqual([]);
+
+  // Malformed and empty files get a useful message and nothing is stored.
+  const form = page.getByRole("form", { name: "Upload a solicitation" });
+  await form.getByLabel(/Title/).fill("Desktop Support Services RFP");
+  await form.getByLabel(/Solicitation PDF/).setInputFiles({ name: "renamed.pdf", mimeType: "application/pdf", buffer: Buffer.from("PK\u0003\u0004 this is a zip, not a pdf") });
+  await form.getByRole("button", { name: "Upload" }).click();
+  await expect(form.locator(".stat")).toHaveText("This is not a PDF: the file does not start with the PDF signature. Nothing was uploaded.");
+  await form.getByLabel(/Solicitation PDF/).setInputFiles({ name: "empty.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(0) });
+  await form.getByRole("button", { name: "Upload" }).click();
+  await expect(form.locator(".stat")).toHaveText("This file is empty. Nothing was uploaded.");
+  await form.getByLabel(/Solicitation PDF/).setInputFiles({ name: "broken.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\nthis is not really a pdf body") });
+  await form.getByRole("button", { name: "Upload" }).click();
+  await expect(form.locator(".stat")).toHaveText("The PDF could not be opened. It may be damaged or password protected. Nothing was uploaded.");
+  expect(pdfjs.length).toBeGreaterThan(0); // loaded now, on demand
+
+  // A real PDF: page 1 has text, page 2 is blank (as a scanned page would be).
+  const text = "L.1 The Offeror shall provide a Help Desk Manager holding a current ITIL 4 Foundation certificate. L.2 Offers are due by 4:00 PM Eastern Time on March 28, 2027.";
+  await form.getByLabel(/Solicitation PDF/).setInputFiles({ name: "rfp.pdf", mimeType: "application/pdf", buffer: makePdf([text, ""]) });
+  await form.getByRole("button", { name: "Upload" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Desktop Support Services RFP");
+  await expect(page.locator(".unread")).toContainText("Page 2 of 2 could not be read. Review it by hand.");
+  await expect(page.getByRole("heading", { name: /No obligations for Original yet/ })).toBeVisible();
+  // Live analysis is refused with the exact reason, and the recorded example is offered instead.
+  await expect(page.locator(".panel")).toContainText("Live analysis is off: no Claude API key is bound to this deployment.");
+  await expect(page.getByRole("button", { name: "Run the live analysis" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Open the recorded example instead/ })).toBeEnabled();
+  // The stored page text is what pdf.js read in the browser.
+  const stored = await page.request.get((await page.request.get("/api/notices")).ok() ? `/api/notices` : "/");
+  const noticeId = (await stored.json()).opportunities[0].external_id as string;
+  const detail = await (await page.request.get(`/api/notices/${noticeId}`)).json();
+  expect(detail.documents[0]).toMatchObject({ filename: "rfp.pdf", page_count: 2, text_quality: "ocr_low" });
+  const p1 = await (await page.request.get(`/api/documents/${detail.documents[0].id}/pages/1`)).json();
+  expect(p1.text.replace(/\s+/g, " ")).toContain("The Offeror shall provide a Help Desk Manager holding a current ITIL 4 Foundation certificate.");
+  expect((await page.request.get(`/api/documents/${detail.documents[0].id}/file`)).headers()["content-type"]).toBe("application/pdf");
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  expect((await page.request.get("/api/session")).status()).toBe(401);
+});
+
+test("pricing: labeled as a hypothesis, and the pilot-interest form stores a consented request", async ({ page }) => {
+  // The form is capped at five requests an hour per address and the local database outlives a test run, so each run
+  // presents its own address. Cloudflare overwrites this header in production; it can only be set like this locally.
+  await page.setExtraHTTPHeaders({ "CF-Connecting-IP": `test-${Date.now()}-${Math.random()}` });
+  const res = await page.goto("/pricing");
+  expect(res!.status()).toBe(200);
+  expect(res!.headers()["x-robots-tag"]).toBeUndefined(); // a marketing route: indexable
+  expect((await page.request.get("/dossier")).headers()["x-robots-tag"]).toBe("noindex");
+  await expect(page).toHaveTitle(/Pricing hypothesis/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("One price per bid team");
+  await expect(page.getByText("hypothesis, not on sale")).toBeVisible();
+  await expect(page.getByText("$199 per month, per bid team")).toBeVisible();
+  await page.getByLabel("Work email").fill("proposal.lead@example.com");
+  await page.getByLabel("Organisation (optional)").fill("Example IT Services LLC");
+  await page.getByRole("button", { name: "Send request" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Tick the consent box" })).toBeVisible();
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Send request" }).click();
+  await expect(page.getByText("Thank you. Your request is stored.")).toBeVisible();
+  expect((await page.request.get("/api/pilot-interest")).status()).toBe(404); // nothing reads it back
 });
