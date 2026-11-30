@@ -82,7 +82,8 @@ export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KE
   if (!price) throw new PaidCallRefused("unknown_model");
 
   // maxRetries 0: an automatic retry after an unknown outcome would spend outside the reservation.
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 });
+  // timeout (ms) is below any caller-side race, so a slow call ends here and is recorded as unknown, not abandoned.
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 60_000 });
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: a.user }];
   const { input_tokens } = await client.messages.countTokens({ model: a.model, system: a.system, messages }); // free endpoint
   if (input_tokens > price.maxPromptTokens) throw new PaidCallRefused("prompt_too_large");
