@@ -40,6 +40,7 @@ Open http://localhost:8787, press "Show what Amendment 0002 changed", then open 
 | Claude API call | Written, not exercised. `worker/meter.ts` is the only module that calls the SDK. It runs only for a pilot workspace with `ANTHROPIC_API_KEY` set. No call has been made and nothing has been spent. |
 | SAM.gov and USAspending refresh | Not built. The source list shows "not connected", plus one synthetic failed refresh so the failure state can be seen. |
 | Pilot sign-in, uploads, evidence editing, share links, deployment | Not built. |
+| CI | `.github/workflows/ci.yml`: typecheck, unit tests, build, Chromium journey. Fixtures only, no secrets. Not yet run on GitHub: nothing has been pushed. |
 
 To enable live mode later: create a pilot workspace and sign-in path, set `ANTHROPIC_API_KEY` and `SESSION_SECRET` with `wrangler secret put`, confirm the model IDs and prices in `worker/meter.ts`, and run one smoke call inside the smoke budget. The public demo stays recorded either way.
 
