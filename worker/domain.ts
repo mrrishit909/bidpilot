@@ -131,8 +131,10 @@ export async function listRequirements(db: Sql, ws: string, noticeId: string, ve
      JOIN notices n ON n.workspace_id = r.workspace_id AND n.external_id = r.notice_external_id AND n.version = r.notice_version
      LEFT JOIN matches m ON m.workspace_id = r.workspace_id AND m.requirement_id = r.id
      LEFT JOIN evidence_items e ON e.workspace_id = m.workspace_id AND e.id = m.evidence_id
-     WHERE r.workspace_id = ?1 AND r.notice_external_id = ?2 AND r.notice_version = ?3 AND (?4 IS NULL OR r.id = ?4)
-     ORDER BY r.id`, ws, noticeId, version, onlyId ?? null);
+     WHERE r.workspace_id = ?1 AND r.notice_external_id = ?2 AND r.notice_version = ?3 AND (?4 IS NULL OR r.id = ?4)`, ws, noticeId, version, onlyId ?? null);
+  // Sorted here, not in SQL: ORDER BY r.id made the planner walk every requirement of the workspace by primary key
+  // instead of using the requirements_notice index (measured in evidence/scale.md).
+  rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const old = await db.all<{ id: string; quote: string; obligation: string; deadline: string | null; document_id: string; page_no: number; notice_version: number }>(
     `SELECT id, quote, obligation, deadline, document_id, page_no, notice_version FROM requirements WHERE workspace_id = ?1 AND id IN
        (SELECT supersedes_id FROM requirements WHERE workspace_id = ?1 AND notice_external_id = ?2 AND notice_version = ?3)`, ws, noticeId, version);
