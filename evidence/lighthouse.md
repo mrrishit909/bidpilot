@@ -27,6 +27,8 @@ CHROME_PATH="<Playwright Chromium binary>" npx --yes lighthouse http://localhost
 
 All four targets were met on the first run, so nothing was changed and there is no before and after to report.
 
+**Second run, same command, on the final build of round 4 (2026-11-29, after the 1024 layout, reflow and pipeline changes):** performance 100, accessibility 100, LCP 0.8 s, CLS 0.041, FCP 0.8 s, TBT 10 ms. Unchanged.
+
 What Lighthouse still flagged (none fails a target):
 
 - About 54 KiB of JavaScript unused on this route: the workspace screens ship in the same bundle as the landing page. Splitting them by route would remove it.

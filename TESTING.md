@@ -5,7 +5,7 @@ All suites run on fixtures. None needs an API key, and none can reach the Anthro
 | Command | What runs | Count at this commit |
 |---|---|---|
 | `npm run typecheck` | `tsc --noEmit` over `worker/`, `src/`, `e2e/` | |
-| `npm test` | Vitest, in Node, with `node:sqlite` standing in for D1 and the real migrations | 51 tests in 5 files |
+| `npm test` | Vitest, in Node, with `node:sqlite` standing in for D1 and the real migrations | 62 tests in 6 files |
 | `npm run e2e` | Playwright against the production build served by the Worker on port 8797 with local D1; Chromium and WebKit | 30 pass (Chromium 11 journey + 8 screenshot specs, WebKit 11 journey), 8 skipped by design |
 | `node scripts/scale.mjs` | Local query timing on a throwaway database; prints `evidence/scale.md` | |
 
@@ -24,6 +24,7 @@ All suites run on fixtures. None needs an API key, and none can reach the Anthro
 - **Ledger** (`worker/core.test.ts`): ten concurrent reservations near the cap admit only what fits; a repeated run ID never reserves twice; settle, release and unknown behave as documented; the kill switch and stale prices refuse.
 - **Quote verification** (`worker/core.test.ts`): quotes are found across line wraps, curly quotes and dashes with offsets into the original text; invented, too-short and ambiguous quotes are rejected.
 - **Pipeline** (`worker/analyze.test.ts`): unverified quotes are downgraded; reviewer wording survives reanalysis; changed, deleted and new are detected; an answers-only amendment deletes nothing; rows are updated in place; unreadable pages are stored.
+- **Evaluator findings** (`worker/pipeline.test.ts`): a page cannot close its prompt wrapper and an embedded instruction stays content; escaped quotes still verify and are stored unescaped; a deadline not on the page is dropped and flagged; conflicts are validated and recorded on both rows; a repeated quote verifies at its first occurrence; near-identical wording is unchanged but a moved number never is; the matching prompt carries the due date; evidence quotes verify against body, title or holder; an undated certification or insurance item is partial at most and cannot be approved.
 - **API** (`worker/api.test.ts`): cookie flags, seed idempotency and its refusal on a non-demo workspace, workspace isolation, reader denied on every mutation, 409 on a stale version, an audit event per mutation, body validation and size cap, CSV formula neutralising, the recorded job run once per idempotency key, cancel, the operator ledger endpoint.
 - **Pilot and live** (`worker/pilot.test.ts`, SDK mocked): sign-in and its rate cap; upload signature, size, chunking and text-quality flags; share links (expired 410, revoked 410, other workspace 404); pilot interest; live success, refusal, truncation, malformed output, timeout (ledger row `unknown`), cap reached; the expiry rule overriding the model; nothing approved by the model; the demo never calling the SDK with a key bound.
 - **Diff** (`src/diff.test.ts`): the diff rebuilds both inputs; the landing clause is cut from the stored page text; the four changes are derived.

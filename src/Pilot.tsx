@@ -171,7 +171,7 @@ export function EvidenceForm({ onDone }: { onDone: () => void }) {
     <details className="edit">
       <summary>Add an evidence item</summary>
       <form className="form" onSubmit={(e) => void send(e)}>
-        <label>Kind<select name="kind"><option value="certification">Certification</option><option value="past_performance">Past performance</option><option value="policy">Policy or plan</option><option value="record">Company record</option><option value="resume">Resume</option></select></label>
+        <label>Kind<select name="kind"><option value="certification">Certification</option><option value="clearance">Clearance</option><option value="insurance">Insurance</option><option value="past_performance">Past performance</option><option value="policy">Policy or plan</option><option value="record">Company record</option><option value="resume">Resume</option></select></label>
         <label>Title<input name="title" required maxLength={200} /></label>
         <label>Holder (optional)<input name="holder" maxLength={200} /></label>
         <label>What it says, in its own words<textarea name="body" required maxLength={4000} /></label>

@@ -36,7 +36,7 @@ Only what was measured, all on a local build with synthetic data:
 
 | What | Result | How |
 |---|---|---|
-| Unit and API tests | 51 passing | `npm test` |
+| Unit and API tests | 62 passing | `npm test` |
 | Browser journey | 30 passing across Chromium and WebKit | `npm run e2e` |
 | Accessibility scan | No WCAG A or AA violations on six screens | axe-core in the e2e suite |
 | Landing page, lab, emulated mobile | Performance 100, accessibility 100, LCP 0.8 s, CLS 0.041 | One Lighthouse 13.6 run, `evidence/lighthouse.md` |
