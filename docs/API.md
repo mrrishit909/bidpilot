@@ -1,0 +1,92 @@
+# BidPilot API
+
+Same-origin JSON under `/api/*`, served by `worker/index.ts`. Written before the UI; the UI uses nothing else.
+
+## Rules that hold for every endpoint
+
+- **Auth.** A signed, httpOnly, `SameSite=Lax` cookie `bp_session` (HMAC-SHA-256, `worker/lib.ts`). Only `POST /api/demo/start` works without it. A missing, expired or tampered cookie gets `401 no_session`.
+- **Workspace authorization.** The cookie names a workspace and a member. On every request the member row is read again from the database, so the role is the stored one, and every SQL statement is scoped by that `workspace_id`. A resource in another workspace is `404`, never `403`, so IDs do not leak.
+- **Roles.** `owner` and `reviewer` may change things. `reader` gets `403 forbidden` on every mutation. Budget figures are returned to `owner` only.
+- **Limits.** Request bodies over 16 KB get `413 too_large`. Bodies are validated with Zod; a bad body gets `400 bad_request` with `issues`. Lists are capped (50 or 100 rows). A non-GET request whose `Origin` host differs from the request host gets `403 cross_origin`. At most 400 demo workspaces exist at once (`503 demo_full`); each expires after 24 hours and is swept on the next demo start.
+- **Error shape.** `{ "error": { "code": string, "message": string, ...extra } }`. Messages are safe to show to the user. Provider error text is never returned or stored.
+- **Optimistic concurrency.** A mutation sends the `version` it last read. If the row has moved on: `409 version_conflict` with `current_version`, and nothing changes.
+- **Idempotency.** Job and export creation take a client `idempotency_key` (8 to 64 characters of `A-Z a-z 0-9 _ -`), which becomes the row ID. Repeating the request returns the existing row with `reused: true`.
+- **Audit.** Every mutation writes one `audit_events` row: time, actor, action, subject, detail.
+- **Untrusted content.** Page text, fixture text, reviewer text and model output are data. They are stored and returned as strings and rendered by React as text. Nothing in them is executed or followed.
+- **Responses** carry `Cache-Control: no-store`.
+
+## Demo (public, no sign-up)
+
+| Method and path | Role | Body | Success | Errors | Audit |
+|---|---|---|---|---|---|
+| `POST /api/demo/start` | none | `{ role?: "owner" \| "reviewer" \| "reader" }` | `201 { workspace_id, member, counts, expires_at }` and the cookie. Creates a new disposable workspace seeded from `fixtures/synthetic-case.json`. | `503 demo_full` | `demo.start` |
+| `POST /api/demo/reset` | any, demo only | none | `200 { workspace_id, counts }`. Restores the fixture; all edits, jobs, exports and the log are removed. This is the one write a reader may make, because the workspace is the visitor's own disposable copy. | `403 not_demo` | `demo.reset` |
+| `POST /api/demo/actor` | any, demo only | `{ member_id }` | `200 { member }` and a new cookie for that demo actor. | `404`, `403 not_demo` | `demo.actor` |
+
+The seed (`seedDemo`) deletes the workspace's rows and reloads them, so running it twice gives the same result. It throws for any workspace whose `kind` is not `demo`.
+
+## Reads (any role)
+
+| Path | Returns |
+|---|---|
+| `GET /api/session` | `{ workspace, member, members[], analysis_mode: "recorded" \| "live", recorded_label }` |
+| `GET /api/notices` | `{ opportunities[], awards[], refresh[] }`. Current notices only. Opportunities and historical awards are separate lists. `refresh[]` gives, per source, `last_ok_at`, `last_attempt_at`, `last_error`. |
+| `GET /api/notices/:id` | `{ id, versions[], documents[], jobs[], company, analysis_mode }`. Every version with its due date, timezone, amendment number and summary, `is_current`, `requirement_count`, `recorded_available`. |
+| `GET /api/notices/:id/versions/:v/requirements` | `{ notice_id, version, requirements[] }`. See "Requirement" below. |
+| `GET /api/documents/:id/pages/:n` | One stored page: `{ document_id, filename, page_count, text_quality, notice_id, notice_version, amendment_number, posted_date, is_current, page_no, text }`. |
+| `GET /api/evidence` | `{ profile, items[] }`, each item with `used_by[]` (current requirements that cite it). |
+| `GET /api/review` | `{ notice, awaiting[], gaps[], decided[] }` for the current version of the working notice. |
+| `GET /api/audit` | `{ events[] }`, newest first, 50 at most. |
+| `GET /api/usage` | `{ analysis_mode, key_configured, jobs[], calls, budget, budget_visible }`. `budget` is `null` unless the caller is the owner. |
+| `GET /api/jobs/:id` | `{ job }` |
+| `GET /api/exports` | `{ notice, exports[] }` with each snapshot's summary. |
+| `GET /api/exports/:id` | `{ id, created_at, snapshot }` |
+| `GET /api/exports/:id/csv` | `text/csv` attachment built from the stored snapshot. |
+
+### Requirement
+
+`id`, `version`, `obligation`, `reviewer_edit`, `quote`, `classification`, `change` (`unchanged`, `changed`, `new`, `deleted`), `responsible_party`, `deadline` (as written), `span` (`{ start, end }` into the page text, or `null` when the quote was not verified), `span_status`, `source` (`document_id`, `filename`, `page_no`, `page_count`, `text_quality`, `notice_version`), `supersedes` (the earlier-version row this one replaces, with its own document and page), `ignored`, `stale`, `provenance` (`origin`, `run_id`, `model`, `prompt_version`, `recorded`), `status` (`supported`, `gap`, `unassigned`, `not_assessed`, `deleted`), `match` (with its own `version`), `approvable`, `approval_blocked` (the reason, in words), `approved_fact`.
+
+`approved_fact` is true only when a person approved the match AND the assessment is `supports` AND the quote is verified AND the evidence does not expire before the due date AND the row is neither ignored nor deleted.
+
+## Mutations (owner or reviewer)
+
+| Method and path | Body | Success | Errors | Audit |
+|---|---|---|---|---|
+| `PATCH /api/requirements/:id` | `{ version, reviewer_edit?: string(1..500) \| null, ignored?: boolean }` | `200 { requirement }` | `400`, `403`, `404`, `409` | `requirement.edit`, `requirement.ignore`, `requirement.restore` |
+| `PUT /api/requirements/:id/assignment` | `{ version: match version, member_id: string \| null }` | `200 { requirement }` | `404` no match, `409`, `422 unknown_member` | `match.assign` |
+| `POST /api/requirements/:id/review` | `{ version: match version, decision: "approved" \| "rejected" \| "proposed" }` | `200 { requirement }` | `404` no match, `409`, `422 not_approvable` with the reason | `match.approve`, `match.reject`, `match.reopen` |
+
+Ignore is reversible and keeps the name of who ignored the row. Reviewer wording survives reanalysis.
+
+## Analysis job
+
+| Method and path | Body | Success | Errors | Audit |
+|---|---|---|---|---|
+| `POST /api/notices/:id/versions/:v/analyze` | `{ idempotency_key }` | `202 { job, reused: false }`, or `200 { job, reused: true }` for a repeated key or a run already in flight for that version | `403`, `404`, `422 no_recording` | `job.create` |
+| `POST /api/jobs/:id/cancel` | none | `200 { job }` with status `cancelled` | `404`, `409 already_finished` | `job.cancel` |
+
+Job states: `queued`, `running`, `reviewable`, `failed`, `cancelled`. The client polls `GET /api/jobs/:id`. `GET /api/notices/:id` lists recent jobs, so a refreshed page finds the job again.
+
+`mode` is fixed when the job is created:
+
+- `recorded`: no API key, or any demo workspace. The job replays `fixtures/recorded-extraction.json` through `applyExtraction`, the same verification a live result gets. If no recording exists for that version the request is refused with `422 no_recording`; nothing is invented.
+- `live`: a pilot workspace with `ANTHROPIC_API_KEY` set. The job calls `meteredClaude` (the only module that touches the SDK) with `EXTRACT_SYSTEM` and `extractUser`. The public demo never reaches this branch.
+
+A live job ends `failed` with a short code and is never shown as a result when the key is missing (`no_key`), the budget refuses (`cap_reached`, `kill_switch`, `stale_prices`, `prompt_too_large`, `ledger_unavailable`, `duplicate_run`), the call times out (`timeout`, 90 s), the model refuses (`refusal`), the output is cut off (`truncated`) or does not match the schema (`malformed`), or the provider errors (`provider_error`). A cancelled job does not apply its draft.
+
+On `reviewable`, `job.result` holds `{ inserted, unverified, carried, run_id, model, prompt_version, unreadable_pages }`.
+
+## Export
+
+| Method and path | Body | Success | Errors | Audit |
+|---|---|---|---|---|
+| `POST /api/exports` | `{ idempotency_key, notice_id, version }` | `201 { id, created_at, reused: false }`, or `200` with `reused: true` | `403`, `404` | `export.create` |
+
+An export is an immutable JSON snapshot taken at creation. The CSV and the printable brief (`/brief/:id`) are rendered from the snapshot, so later review decisions do not change an export that was already made.
+
+In a snapshot a row is `approved_fact`, `open_gap`, `not_assessed`, `ignored` or `deleted`. Evidence is named only on `approved_fact` rows. A proposed, rejected, partial or unsupported match is an `open_gap`. CSV cells that start with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with a quote mark.
+
+## Not built yet
+
+Pilot sign-in by invite code, uploads, SAM.gov and USAspending refresh, evidence editing, match assessment by the model, share links for exports, deletion and retention controls.
