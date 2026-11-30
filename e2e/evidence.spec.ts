@@ -79,3 +79,38 @@ test("states and print", async ({ page }) => {
   await expect(page.locator(".brief h1")).toBeVisible();
   for (const format of ["Letter", "A4"] as const) await page.pdf({ path: `evidence/brief-${format.toLowerCase()}.pdf`, format, preferCSSPageSize: false });
 });
+
+// Reflow at 320 CSS px and at 200% zoom. Zoom is emulated the way a browser applies it: a 1440x900 window at 200% lays
+// out as 720x450 CSS px at twice the pixel density. Neither may need horizontal scrolling.
+for (const [name, width, height, scale] of [["reflow-320", 320, 640, 1], ["zoom-200", 720, 450, 2]] as const) {
+  test(`${name}: landing and dossier need no horizontal scrolling`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale });
+    const page = await ctx.newPage();
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: `evidence/${name}-landing.png` });
+    await page.goto("/dossier");
+    await page.getByRole("button", { name: "Start the sample" }).click();
+    await expect(page.getByRole("grid")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: `evidence/${name}-dossier.png` });
+    await page.locator('tr[data-id="R-12"] td').first().click();
+    await expect(page.getByRole("dialog").locator("mark")).toBeVisible();
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `evidence/${name}-dossier-sheet.png` });
+    await ctx.close();
+  });
+}
+
+test("walkthrough screenshots", async ({ page }) => {
+  for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/walkthrough/");
+    await page.getByRole("button", { name: "Show what Amendment 0002 changed" }).click();
+    await page.screenshot({ path: `evidence/walkthrough-1-${w}x${h}.png` });
+    await page.getByRole("button", { name: "3. Can we prove it?" }).click();
+    await page.getByRole("button", { name: /^R-12/ }).click();
+    await page.screenshot({ path: `evidence/walkthrough-3-${w}x${h}.png`, fullPage: true });
+  }
+});

@@ -16,7 +16,9 @@ const sql = `INSERT INTO workspaces (id, name, kind, created_at, expires_at) VAL
 INSERT INTO members (workspace_id, id, display_name, role, invite_hash) VALUES (${q(ws)}, ${q(member)}, ${q(owner)}, 'owner', ${q(hash)});
 INSERT INTO company_profile (workspace_id, legal_name) VALUES (${q(ws)}, ${q(name)});`;
 try {
-  execFileSync("npx", ["wrangler", "d1", "execute", "bidpilot", remote ? "--remote" : "--local", "--yes", "--command", sql], { stdio: ["ignore", "pipe", "pipe"] });
+  // BIDPILOT_PERSIST points a local run at a specific wrangler state directory (the e2e suite uses its own).
+  const where = remote ? ["--remote"] : ["--local", ...(process.env.BIDPILOT_PERSIST ? ["--persist-to", process.env.BIDPILOT_PERSIST] : [])];
+  execFileSync("npx", ["wrangler", "d1", "execute", "bidpilot", ...where, "--yes", "--command", sql], { stdio: ["ignore", "pipe", "pipe"] });
 } catch (e) { console.error("wrangler d1 execute failed:\n" + (e.stderr?.toString() || e.message)); process.exit(1); }
 console.log(`Pilot workspace created in the ${remote ? "REMOTE" : "local"} database.
   Workspace ID: ${ws}
