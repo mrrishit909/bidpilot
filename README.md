@@ -58,3 +58,27 @@ docs/API.md  Endpoint contract
 ```
 
 Fonts: Spectral and Source Sans 3, Latin subsets, self-hosted under the SIL Open Font License (`public/fonts/OFL.txt`). The app makes no third-party requests.
+
+## Claude Code skill: review an amended clause
+
+The repo is also a Claude Code plugin with one skill, `review-amended-clause`. Given two versions of a clause and a company evidence list, it reports what changed, which obligations are new, changed or deleted, and which lack evidence, quoting every source verbatim. It runs inside Claude Code, needs no API key, and does not call the BidPilot server.
+
+Install:
+
+```
+/plugin install bidpilot --marketplace mrrishit909/bidpilot
+```
+
+Or clone the repo and open it in Claude Code: the skill in `.claude/skills/` is picked up as a project skill.
+
+Try it on the synthetic example:
+
+```
+/review-amended-clause examples/amended-clause/original.txt examples/amended-clause/amended.txt examples/amended-clause/evidence.md
+```
+
+`examples/amended-clause/expected-review.md` is the hand-checked review that input should produce. The helper `diff.mjs` marks the word-level difference and checks that a quote is verbatim; it has no dependencies.
+
+## Walkthrough
+
+`/walkthrough/` is a two-minute, four-step page with synthetic data: no sign-in, no API call. Its single source is `walkthrough/standalone.html`, which also works opened straight from disk. `walkthrough/ARTIFACT_PROMPT.md` holds a prompt that recreates it as a Claude.ai Artifact.

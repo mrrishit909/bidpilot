@@ -1,0 +1,7 @@
+{
+  "name": "bidpilot",
+  "owner": { "name": "mrrishit909" },
+  "plugins": [
+    { "name": "bidpilot", "source": "./", "description": "Review an amended solicitation clause against a company evidence list, with verbatim quotes. Works with no API key." }
+  ]
+}
