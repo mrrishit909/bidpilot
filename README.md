@@ -82,3 +82,7 @@ Try it on the synthetic example:
 ## Walkthrough
 
 `/walkthrough/` is a two-minute, four-step page with synthetic data: no sign-in, no API call. Its single source is `walkthrough/standalone.html`, which also works opened straight from disk. `walkthrough/ARTIFACT_PROMPT.md` holds a prompt that recreates it as a Claude.ai Artifact.
+
+## More documentation
+
+`ARCHITECTURE.md` (data flow, model and code boundary, ledger), `docs/API.md`, `DATA_SOURCES.md`, `TESTING.md`, `LIMITATIONS.md`, `DEPLOYMENT.md` (deploy script, rollback, data deletion), `VISUAL_DESIGN.md`, `MOTION_SYSTEM.md`, `CASE_STUDY.md` (draft), `evidence/lighthouse.md` and `evidence/scale.md` (lab and local measurements). Example output of the demo: `examples/bid-matrix-NRTA-SYN-26-0042.csv` and `examples/bid-brief-NRTA-SYN-26-0042.pdf`.
