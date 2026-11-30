@@ -222,43 +222,30 @@ export function Brief({ id }: { id: string }) {
 }
 
 /* ---------- usage ---------- */
-type UsageData = { analysis_mode: string; key_configured: boolean; jobs: Job[]; calls: { runs: number; settled_nano: number; input_tokens: number; output_tokens: number };
-  budget: { cap_nano: number; settled_nano: number; reserved_nano: number; kill: number } | null; budget_visible: boolean };
+type UsageData = { analysis_mode: string; live_available: boolean; jobs: Job[]; calls: { runs: number; settled_nano: number; input_tokens: number; output_tokens: number } };
 
 export function Usage() {
   const q = useApi<UsageData>("/api/usage");
   return <Shell q={q} loading="Loading usage">{(d) => <>
     <div className="p-head">
       <p className="eyebrow">Usage</p>
-      <h1 tabIndex={-1}>{d.analysis_mode === "recorded" ? "Fixture mode: no model calls, no spend" : "Live analysis is on"}</h1>
-      <p className="note">{d.analysis_mode === "recorded"
-        ? "This sample workspace replays a recorded example. It never calls the Claude API, whether or not a key is configured on the server."
-        : "Analyses in this workspace call the Claude API through the metered route and are charged to the product ledger."}</p>
+      <h1 tabIndex={-1}>{d.live_available ? "Live analysis is on" : "Fixture mode: no model calls, no spend"}</h1>
+      <p className="note">{d.live_available
+        ? "Analyses in this workspace call the Claude API through the metered route."
+        : "Live analysis is not available in this sample workspace. It replays a recorded example and never calls the Claude API, whether or not a key is configured on the server."}</p>
     </div>
     <section className="sec" aria-labelledby="us-w">
       <h2 id="us-w">This workspace</h2>
       <ul className="tiles">
+        <li><span>Live analysis</span><b className="num">{d.live_available ? "Available" : "Not available"}</b></li>
         <li><span>Analysis runs</span><b className="num">{d.jobs.length}</b></li>
         <li><span>Paid model calls</span><b className="num">{d.calls.runs}</b></li>
-        <li><span>Tokens in / out</span><b className="num">{d.calls.input_tokens} / {d.calls.output_tokens}</b></li>
-        <li><span>Settled cost</span><b className="num">{usd(d.calls.settled_nano)}</b></li>
+        <li><span>Cost of those calls</span><b className="num">{usd(d.calls.settled_nano)}</b></li>
       </ul>
       {!d.jobs.length ? <p className="state">No analysis has been run in this workspace. Open Amendment 0001 in the dossier to run the recorded one.</p> : (
         <ul className="rows">{d.jobs.map((j) => <li key={j.id}><h3>{j.kind} · {j.status}{j.error ? ` (${j.error})` : ""}</h3><p className="note">{j.mode === "recorded" ? "Recorded example, not a live analysis" : "Live"} · started {fmtStamp(j.created_at)} · job {j.id.slice(0, 8)}</p></li>)}</ul>
       )}
-    </section>
-    <section className="sec" aria-labelledby="us-b">
-      <h2 id="us-b">Product budget</h2>
-      {d.budget ? <>
-        <dl className="kv">
-          <dt>Hard cap</dt><dd>{usd(d.budget.cap_nano)}</dd>
-          <dt>Settled</dt><dd>{usd(d.budget.settled_nano)}</dd>
-          <dt>Reserved for calls in flight or unreconciled</dt><dd>{usd(d.budget.reserved_nano)}</dd>
-          <dt>Remaining</dt><dd>{usd(d.budget.cap_nano - d.budget.settled_nano - d.budget.reserved_nano)}</dd>
-          <dt>Paid work</dt><dd>{d.budget.kill ? "Switched off" : d.key_configured ? "Allowed for pilot workspaces" : "Off: no API key is configured"}</dd>
-        </dl>
-        <p className="note">One ledger covers every workspace of this product. Each paid call reserves its worst case before it is sent and is refused if that would pass the cap.</p>
-      </> : <p className="state">Budget figures are shown to the workspace owner only. Switch to the owner in the bar above to see them.</p>}
+      <p className="note">Product-wide budget figures are kept with the operator and are not shown in any workspace.</p>
     </section>
   </>}</Shell>;
 }

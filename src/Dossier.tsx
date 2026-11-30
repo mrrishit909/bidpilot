@@ -1,13 +1,14 @@
 // The procurement dossier: a keyboard grid of obligations beside the source page each one came from.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ApiError, api, fmtDate, fmtDue, fmtStamp, newKey, useApi, versionName, type Job, type NoticeVersion, type Requirement } from "./api";
+import { ApiError, api, fmtDate, fmtDue, fmtStamp, newKey, useApi, useMedia, versionName, type Job, type NoticeVersion, type Requirement } from "./api";
 import { diffWords, runs } from "./diff";
 import { Failure, navigate, useApp } from "./main";
 
 type Notices = { opportunities: Op[]; awards: Op[]; refresh: { source: string; last_ok_at: string | null; last_attempt_at: string | null; last_error: string | null }[] };
 type Op = { external_id: string; version: number; title: string; agency: string | null; posted_date: string | null; response_due: string | null; response_due_tz: string | null; response_due_has_time: number; version_count: number; document_count: number; amendment_number: string | null };
-type Detail = { id: string; versions: NoticeVersion[]; documents: { id: string; notice_version: number; filename: string; page_count: number; text_quality: string }[]; jobs: Job[]; company: { legal_name: string } | null; analysis_mode: string };
-type Page = { document_id: string; filename: string; page_count: number; text_quality: string; notice_version: number; amendment_number: string | null; posted_date: string | null; is_current: number; page_no: number; text: string };
+type Detail = { id: string; versions: NoticeVersion[]; documents: { id: string; notice_version: number; filename: string; page_count: number; text_quality: string }[]; jobs: Job[]; company: { legal_name: string } | null; analysis_mode: string;
+  unreadable_pages: { document_id: string; page_no: number; filename: string; page_count: number; notice_version: number }[] };
+type Page = { unreadable: number; document_id: string; filename: string; page_count: number; text_quality: string; notice_version: number; amendment_number: string | null; posted_date: string | null; is_current: number; page_no: number; text: string };
 type Audit = { events: { id: number; at: string; action: string; subject: string; detail: string | null; actor_name: string }[] };
 
 const CHG: Record<string, string> = { changed: "Changed", new: "New", deleted: "Deleted", unchanged: "Unchanged" };
@@ -17,11 +18,6 @@ const ASSESS: Record<string, string> = { supports: "Supports the requirement", p
 const FAIL: Record<string, string> = { no_key: "No API key is configured, so no live analysis ran.", timeout: "The analysis timed out. No result was saved.", refusal: "The model declined the request. No result was saved.",
   truncated: "The model's answer was cut off. No result was saved.", malformed: "The model's answer did not match the expected format. No result was saved.", cap_reached: "The spending cap has been reached.",
   kill_switch: "Paid analysis is switched off.", no_recording: "No recorded example exists for this version.", no_pages: "This version has no stored page text to analyze." };
-const useMedia = (q: string) => {
-  const [m, setM] = useState(() => matchMedia(q).matches);
-  useEffect(() => { const l = matchMedia(q); const f = () => setM(l.matches); l.addEventListener("change", f); return () => l.removeEventListener("change", f); }, [q]);
-  return m;
-};
 const title = (r: Requirement) => r.reviewer_edit ?? r.obligation;
 const docName = (versions: NoticeVersion[], v: number) => { const n = versions.find((x) => x.version === v); return n ? versionName(n) : `Version ${v}`; };
 
@@ -36,7 +32,7 @@ export function Dossier({ url }: { url: URL }) {
   const reqs = useApi<{ requirements: Requirement[] }>(noticeId && version ? `/api/notices/${noticeId}/versions/${version.version}/requirements` : null);
   const audit = useApi<Audit>("/api/audit");
 
-  const sheetMode = useMedia("(max-width:1023px)"), stacked = useMedia("(max-width:1279px)");
+  const sheetMode = useMedia("(max-width:1023px)"), stacked = useMedia("(max-width:1279px)"), phone = useMedia("(max-width:479px)");
   const rowParam = url.searchParams.get("row");
   const [chg, setChg] = useState(""), [evf, setEvf] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -143,8 +139,8 @@ export function Dossier({ url }: { url: URL }) {
     if (wasActive.current && job) {
       wasActive.current = false;
       void reqs.reload(); void audit.reload();
-      const res = job.result ? JSON.parse(job.result) as { inserted: number; unverified: number } : null;
-      const m = job.status === "reviewable" && res ? `Recorded analysis finished: ${res.inserted} obligations drafted, ${res.unverified} with a passage that could not be verified.`
+      const res = job.result ? JSON.parse(job.result) as { inserted: number; unverified: number; unreadable?: number } : null;
+      const m = job.status === "reviewable" && res ? `Recorded analysis finished: ${res.inserted} obligations drafted, ${res.unverified} with a passage that could not be verified${res.unreadable ? `, ${res.unreadable} page that could not be read` : ""}.`
         : job.status === "cancelled" ? "Analysis cancelled. Nothing was saved." : `Analysis failed. ${FAIL[job.error ?? ""] ?? "The provider returned an error. No result was saved."}`;
       setJobMsg(m); say(m);
     }
@@ -172,6 +168,8 @@ export function Dossier({ url }: { url: URL }) {
   }
   const d = detail.data, vName = versionName(version), isCur = version.is_current === 1;
   const moved = current && [...d.versions].reverse().find((v) => v.version < current.version && v.response_due !== current.response_due);
+  const due = (v: NoticeVersion) => fmtDue(v.response_due, v.response_due_tz, v.response_due_has_time, phone);
+  const unread = d.unreadable_pages.filter((u) => u.notice_version === version.version);
   const unowned = rows.filter((r) => r.status === "unassigned" && !r.ignored).length;
   const recorded = rows.some((r) => r.provenance.recorded) || job?.mode === "recorded";
 
@@ -188,21 +186,38 @@ export function Dossier({ url }: { url: URL }) {
       <div className="matrix wrap">
         <div className="d-head">
           <div>
-            <p className="eyebrow">Procurement dossier · synthetic sample</p>
+            <p className="eyebrow ph-hide">Procurement dossier · synthetic sample</p>
             <h1 tabIndex={-1}>{version.title}</h1>
-            <p className="meta">{d.id} · {version.agency}{d.company ? ` · prepared for ${d.company.legal_name}` : ""}</p>
+            <p className="meta ph-hide">{d.id} · {version.agency}{d.company ? ` · prepared for ${d.company.legal_name}` : ""}</p>
           </div>
           {isCur
-            ? <p className="due"><span className="lbl">Offers due</span><strong>{fmtDue(version.response_due, version.response_due_tz, version.response_due_has_time)}</strong>
-                {moved && <small><del>{fmtDue(moved.response_due, moved.response_due_tz, moved.response_due_has_time)}</del> moved by {vName}</small>}</p>
-            : <p className="due old"><span className="lbl">Offers were due (superseded)</span><strong><del>{fmtDue(version.response_due, version.response_due_tz, version.response_due_has_time)}</del></strong>
-                {current && <small>Now {fmtDue(current.response_due, current.response_due_tz, current.response_due_has_time)}, per {versionName(current)}</small>}</p>}
+            ? <p className="due"><span className="lbl">{phone ? "Due" : "Offers due"}</span><strong>{due(version)}</strong>
+                {moved && <small><span className="sr">superseded date: </span><del>{due(moved)}</del><span className="ph-hide"> moved by {vName}</span></small>}</p>
+            : <p className="due old"><span className="lbl">{phone ? "Was due" : "Offers were due (superseded)"}</span><strong><del>{due(version)}</del></strong>
+                {current && <small>Now {due(current)}<span className="ph-hide">, per {versionName(current)}</span></small>}</p>}
+        </div>
+
+        {/* On a phone the version history and the filters share one horizontally scrollable row. */}
+        <div className="toolrow">
           <ol className="vers" aria-label="Version history">
             {d.versions.map((v) => (
               <li key={v.version}><button aria-current={v.version === version.version ? "true" : undefined} onClick={() => { setChg(""); setEvf(""); setJobMsg(""); setParam("v", v.is_current ? null : String(v.version), false); }}>
                 {versionName(v)}<span className="vd">, {fmtDate(v.posted_date)}</span>{v.is_current ? " (current)" : ""}</button></li>
             ))}
           </ol>
+          <div className="filters">
+            <div className="chips" role="group" aria-label="Filter by change">
+              {["", "changed", "new", "deleted", "unchanged"].map((v) => (
+                <button key={v} className="chip" aria-pressed={chg === v} onClick={() => { setChg(v); say(`${rows.filter((r) => (!v || r.change === v) && (!evf || r.status === evf)).length} of ${rows.length} obligations shown.`); }}>
+                  {v ? CHG[v] : "All"}<i>{v ? rows.filter((r) => r.change === v).length : rows.length}</i></button>
+              ))}
+            </div>
+            <label>Evidence
+              <select value={evf} onChange={(e) => { setEvf(e.target.value); say(`${rows.filter((r) => (!chg || r.change === chg) && (!e.target.value || r.status === e.target.value)).length} of ${rows.length} obligations shown.`); }}>
+                <option value="">Any</option><option value="supported">Supported</option><option value="gap">Gap, has an owner</option><option value="unassigned">Unassigned</option><option value="not_assessed">Not assessed</option>
+              </select>
+            </label>
+          </div>
         </div>
 
         {!isCur && <div className="panel old"><p><b>You are viewing {vName}, a superseded version.</b> {version.amendment_summary ?? "This is the solicitation as first issued."} The current version is {current ? versionName(current) : "not loaded"}.</p></div>}
@@ -222,20 +237,8 @@ export function Dossier({ url }: { url: URL }) {
           </div>
         )}
 
-        <div className="filters">
-          <div className="chips" role="group" aria-label="Filter by change">
-            {["", "changed", "new", "deleted", "unchanged"].map((v) => (
-              <button key={v} className="chip" aria-pressed={chg === v} onClick={() => { setChg(v); say(`${rows.filter((r) => (!v || r.change === v) && (!evf || r.status === evf)).length} of ${rows.length} obligations shown.`); }}>
-                {v ? CHG[v] : "All"}<i>{v ? rows.filter((r) => r.change === v).length : rows.length}</i></button>
-            ))}
-          </div>
-          <label>Evidence
-            <select value={evf} onChange={(e) => { setEvf(e.target.value); say(`${rows.filter((r) => (!chg || r.change === chg) && (!e.target.value || r.status === e.target.value)).length} of ${rows.length} obligations shown.`); }}>
-              <option value="">Any</option><option value="supported">Supported</option><option value="gap">Gap, has an owner</option><option value="unassigned">Unassigned</option><option value="not_assessed">Not assessed</option>
-            </select>
-          </label>
-        </div>
-        <p className="count">{shown.length} of {rows.length} obligations shown · {unowned} with no owner{recorded ? " · Recorded example, not a live analysis" : ""}</p>
+        {unread.map((u) => <UnreadPage key={`${u.document_id}/${u.page_no}`} u={u} />)}
+        <p className="count">{shown.length} of {rows.length} obligations shown · {unowned} with no owner{recorded && !phone ? " · Recorded example, not a live analysis" : ""}</p>
 
         {reqs.error ? <Failure error={reqs.error} retry={reqs.reload} />
           : reqs.loading && !reqs.data ? <p className="state loading" aria-busy="true">Loading obligations</p>
@@ -312,6 +315,20 @@ function describe(e: Audit["events"][number], name: (id: string | null) => strin
   return `${e.actor_name} ${what[e.action] ?? e.action}.`;
 }
 
+// A page the analysis reported as unreadable. Its stored text is shown on request so a person can review it.
+function UnreadPage({ u }: { u: Detail["unreadable_pages"][number] }) {
+  const [open, setOpen] = useState(false);
+  const page = useApi<Page>(open ? `/api/documents/${u.document_id}/pages/${u.page_no}` : null);
+  return (
+    <details className="warn unread" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary><b>Page {u.page_no} of {u.page_count} could not be read. Review it by hand.</b> {u.filename}. Nothing was drafted from it.</summary>
+      {page.error ? <p role="alert">{page.error.message} <button className="btn quiet" onClick={() => void page.reload()}>Try again</button></p>
+        : !page.data ? <p className="loading" aria-busy="true">Loading the page</p>
+        : <div className="page scan" role="region" tabIndex={0} aria-label={`Stored text of page ${u.page_no}, as read`}><PageText text={page.data.text} span={null} gone={false} /></div>}
+    </details>
+  );
+}
+
 /* ---------- the source viewer ---------- */
 
 function PageText({ text, span, gone }: { text: string; span: { start: number; end: number } | null; gone: boolean }) {
@@ -373,6 +390,7 @@ function Viewer({ r, versions, rowCurrent, busy, stat, name, onAssign, onReview,
       {page.error ? <div className="warn" role="alert"><b>The source page did not load.</b> {page.error.message} <button className="btn quiet" onClick={() => void page.reload()}>Try again</button></div>
         : !p ? <p className="loading" aria-busy="true">Loading the source page</p> : <>
         <p className="cite"><span className={superseded ? "old" : undefined}>{vName}, issued {fmtDate(p.posted_date)}{superseded ? " (superseded)" : ""}</span><span>Page {p.page_no} of {p.page_count}</span></p>
+        {p.unreadable === 1 && <p className="warn"><b>This page could not be read.</b> Review it by hand before relying on anything drafted from it.</p>}
         {!old && r.span_status !== "verified" && <p className="warn"><b>Passage not verified.</b> {r.span_status === "ambiguous" ? "The quoted wording appears more than once on this page" : "The quoted wording could not be matched to the text of this page"}
           {p.text_quality !== "text" ? " (low-confidence scan)" : ""}, so nothing is highlighted and the row is marked uncertain. Quoted as: "{r.quote}" Read the page before relying on this row.</p>}
         <div ref={box} className={"page" + (p.text_quality !== "text" ? " scan" : "")} role="region" tabIndex={0} aria-label={`${vName}, page ${p.page_no} of ${p.page_count}, full page text`}>

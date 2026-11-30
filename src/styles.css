@@ -194,6 +194,10 @@ mark.gone{background:#FBEDE6;text-decoration:line-through 1.5px var(--oxide)}
 @keyframes sweep{from{background:var(--cobalt);color:#fff}}
 .warn{border-left:4px solid var(--oxide);background:var(--sheet);padding:10px 14px;font-size:15px;line-height:22px}
 .warn b{color:var(--oxide)}
+.unread{margin-bottom:10px}
+.unread summary{min-height:32px;cursor:pointer}
+.unread .page{margin-top:10px}
+.toolrow .vers{padding:0 0 10px}
 .was{font:400 16px/26px var(--serif);border-left:4px solid var(--cobalt);padding:2px 0 2px 14px}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px;line-height:22px}
 .facts dt{color:var(--slate)}
@@ -250,20 +254,38 @@ dialog::backdrop{background:rgba(20,33,58,.5)}
 .brief-bar{max-width:900px;margin:16px auto 0;display:flex;flex-wrap:wrap;gap:8px;padding:0 16px}
 
 @media (max-width:479px){
-  /* phone: the mark is the way home, so every other destination fits without scrolling */
-  .top nav a:first-child{display:none}
-  .top nav a{padding:0 8px}
-  .band .lbl-t,.vd,.amd-note{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  .vers button{padding:0 8px;white-space:nowrap}
-  .vers{flex-wrap:nowrap;overflow-x:auto;padding:3px;margin:-3px}
-  .vers li{flex:none}
+  /* Phone pass: the matrix is the page. Everything above it is one line each. */
+  .ph-hide,.band .lbl-t,.vd,.amd-note{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .top .wrap{min-height:0}
+  .mark-name{min-height:40px;font-size:20px}
+  .top nav{margin:0 -6px;width:calc(100% + 12px);justify-content:space-between}
+  .top nav a{padding:0 6px;font-size:14px}
+  .band{font-size:13px}
+  .band .wrap{flex-wrap:nowrap;padding-top:0;padding-bottom:0;position:relative}
+  .menu summary{min-height:44px;display:flex;align-items:center;padding:0 12px;margin-right:-12px;font-weight:600;cursor:pointer;white-space:nowrap;list-style:none}
+  .menu summary::-webkit-details-marker{display:none}
+  .menu summary::after{content:"\25BE";margin-left:6px}
+  .menu[open] summary::after{content:"\25B4"}
+  .menu .who{position:absolute;left:0;right:0;top:100%;z-index:3;background:var(--ink);padding:8px 16px 12px;display:grid;gap:8px;justify-content:stretch}
+  .menu .who label,.menu .who select{width:100%}
+  .d-head{padding:10px 0 8px;gap:8px}
+  .d-head h1{font-size:20px;line-height:24px;margin:0}
+  .due{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding:5px 10px}
+  .due .lbl{font-size:12px}
+  .due strong{font-size:17px;line-height:24px}
+  .due small{font-size:13px}
+  .toolrow{display:flex;align-items:center;gap:12px;overflow-x:auto;border-top:1px solid var(--ink);margin:0 -16px;padding:6px 16px;scroll-padding:16px}
+  .toolrow .vers,.toolrow .filters,.toolrow .chips{flex:none;flex-wrap:nowrap;overflow:visible;border:0;padding:0;margin:0;max-width:none}
+  .toolrow .vers button{padding:0 8px;white-space:nowrap}
+  .toolrow .filters label{white-space:nowrap}
+  .count{padding:4px 0 6px}
+  .grid tr{padding-top:4px;padding-bottom:4px}
 }
 @media (min-width:768px){
   .wrap{padding:0 32px}
   .hero h1{font-size:40px;line-height:44px}
   .changes ol{grid-template-columns:repeat(2,1fr);column-gap:32px}
   .d-head{grid-template-columns:1fr auto;align-items:end}
-  .d-head .vers{grid-column:1/-1}
   .chips{flex-wrap:wrap;overflow:visible}
   dialog.sheet-dlg{width:540px;margin-left:auto}
   @keyframes up{from{transform:translateX(24px);opacity:0}}
