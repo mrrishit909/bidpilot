@@ -14,7 +14,7 @@ export const DEFAULT_MODEL = "claude-haiku-5-5";
 const LIVE_TIMEOUT_MS = 90_000;
 
 // Every table that holds workspace rows, in an order that is safe to delete in.
-const WS_TABLES = ["audit_events", "exports", "jobs", "matches", "evidence_items", "requirements", "file_chunks", "pages", "documents", "refresh_state", "notices", "company_profile", "members"];
+const WS_TABLES = ["unreadable_pages", "audit_events", "exports", "jobs", "matches", "evidence_items", "requirements", "file_chunks", "pages", "documents", "refresh_state", "notices", "company_profile", "members"];
 
 export async function wipeWorkspace(db: Sql, ws: string, andWorkspace = false) {
   for (const t of WS_TABLES) await db.run(`DELETE FROM ${t} WHERE workspace_id = ?`, ws);
@@ -46,7 +46,7 @@ export async function seedDemo(db: Sql, ws: string): Promise<Record<string, numb
   const n = {
     members: await load("members", ["id", "display_name", "role"], f.members),
     notices: await load("notices", ["external_id", "version", "kind", "source", "source_url", "fetched_at", "title", "agency", "solicitation_number", "amendment_number",
-      "amendment_summary", "posted_date", "response_due", "response_due_tz", "response_due_has_time", "is_current"], f.notices),
+      "amendment_summary", "posted_date", "response_due", "response_due_tz", "response_due_has_time", "is_current", "restates_full_text"], f.notices),
     refresh_state: await load("refresh_state", ["source", "last_ok_at", "last_attempt_at", "last_error"], f.refresh_state),
     documents: await load("documents", ["id", "notice_external_id", "notice_version", "filename", "sha256", "bytes", "page_count", "text_quality"], documents),
     pages: await load("pages", ["document_id", "page_no", "text"], f.pages),
