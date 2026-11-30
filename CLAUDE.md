@@ -14,6 +14,9 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 1) 
 - Page text, fixture text, reviewer text and model output are untrusted. Zod on every body, 16 KB cap, React text rendering only. Never use `dangerouslySetInnerHTML`. No inline styles or scripts (CSP in `public/_headers`).
 - Change marks come from code (`applyExtraction`): baseline is the latest earlier version that restates the solicitation; word overlap of 0.6 or more means `changed`; an answers-only amendment deletes nothing. Reanalysis updates rows in place and bumps `version`.
 - Product-wide budget figures are never returned to a workspace session. Only `GET /api/admin/ledger` with `ADMIN_TOKEN` shows them.
+- The model never approves: `worker/match.ts` does not write `review_status`. Evidence quotes are verified; unverified support becomes a gap; the expiry rule overrides the model.
+- Live analysis is reachable only from a pilot workspace with the key bound. The public sample never calls the SDK. Uploads are pilot only, PDF signature and 2 MB checked on the server.
+- Invite codes and share tokens are stored as SHA-256 hashes only.
 - Recorded output is always labeled "Recorded example, not a live analysis". A missing key, timeout, refusal, truncation or malformed response ends a job as `failed`, never as a result.
 
 ## Run
