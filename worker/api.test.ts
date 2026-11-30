@@ -43,7 +43,7 @@ describe("demo session and seed", () => {
     const s = await w.start();
     expect(s.setCookie).toMatch(/HttpOnly/i);
     expect(s.setCookie).toMatch(/SameSite=Lax/i);
-    expect(s.counts).toMatchObject({ members: 4, notices: 6, pages: 19, requirements: 79, matches: 37, evidence: 28 });
+    expect(s.counts).toMatchObject({ members: 4, notices: 6, pages: 20, requirements: 79, matches: 37, evidence: 28 });
     const session = (await w.call("GET", "/api/session", s.cookie)).json;
     expect(session).toMatchObject({ workspace: { kind: "demo" }, member: { role: "owner" }, analysis_mode: "recorded" });
     expect(await w.reqs(s.cookie)).toHaveLength(43);
@@ -160,7 +160,7 @@ describe("reviewer mutations", () => {
     ] as const;
     for (const [m, p, b] of tries) expect((await w.call(m, p, s.cookie, b)).status, `${m} ${p}`).toBe(403);
     expect(await w.one(s.cookie, "R-11")).toEqual(r);
-    expect((await w.call("GET", "/api/usage", s.cookie)).json).toMatchObject({ budget: null, budget_visible: false });
+    expect((await w.call("GET", "/api/usage", s.cookie)).json).toMatchObject({ analysis_mode: "recorded", live_available: false });
     expect(w.events(s.ws)).toEqual(["demo.start"]);
   });
 
@@ -181,9 +181,9 @@ describe("reviewer mutations", () => {
     const no = await w.call("POST", "/api/requirements/R-03/review", s.cookie, { version: ok.json.requirement.match.version, decision: "rejected" });
     expect(no.json.requirement).toMatchObject({ approved_fact: false, match: { review_status: "rejected" } });
     expect(w.events(s.ws)).toEqual(["demo.start", "requirement.edit", "requirement.ignore", "requirement.restore", "match.assign", "match.approve", "match.reject"]);
-    expect((await w.call("GET", "/api/usage", s.cookie)).json.budget).toBeNull();
+    // Nobody in a workspace sees product-wide budget figures, the demo owner included.
     const owner = await w.start("owner");
-    expect((await w.call("GET", "/api/usage", owner.cookie)).json.budget).toMatchObject({ cap_nano: 45_000_000_000, settled_nano: 0, kill: 0 });
+    for (const cookie of [s.cookie, owner.cookie]) expect(JSON.stringify((await w.call("GET", "/api/usage", cookie)).json)).not.toMatch(/cap_nano|budget|reserved/);
   });
 
   it("a stale version gets 409 and changes nothing", async () => {
@@ -222,6 +222,19 @@ describe("reviewer mutations", () => {
   });
 });
 
+describe("operator ledger", () => {
+  it("is absent without ADMIN_TOKEN, refuses a wrong token, ignores sessions, and answers the right token", async () => {
+    const off = world(), s = await off.start("owner");
+    expect((await off.call("GET", "/api/admin/ledger", s.cookie, undefined, { "X-Admin-Token": "anything" })).status).toBe(404);
+    const on = world({ ADMIN_TOKEN: "operator-secret" }), owner = await on.start("owner");
+    expect((await on.call("GET", "/api/admin/ledger", owner.cookie)).status).toBe(401);
+    expect((await on.call("GET", "/api/admin/ledger", owner.cookie, undefined, { "X-Admin-Token": "operator-secre" })).status).toBe(401);
+    const ok = await on.call("GET", "/api/admin/ledger", undefined, undefined, { "X-Admin-Token": "operator-secret" });
+    expect(ok.status).toBe(200);
+    expect(ok.json).toMatchObject({ budget: { cap_nano: 45_000_000_000, settled_nano: 0, reserved_nano: 0, kill: 0 }, by_status: [], recent: [], key_configured: false });
+  });
+});
+
 describe("analysis job", () => {
   const analyze = (w: ReturnType<typeof world>, cookie: string, k: string, v = 2) => w.call("POST", `/api/notices/${NOTICE}/versions/${v}/analyze`, cookie, { idempotency_key: key(k) });
 
@@ -248,6 +261,13 @@ describe("analysis job", () => {
     expect((await w.reqs(s.cookie, 3)).filter((r) => r.approved_fact)).toHaveLength(0);
     expect(w.raw.prepare("SELECT COUNT(*) AS n FROM ledger").get()).toEqual({ n: 0 });
     expect((await w.call("GET", `/api/jobs/${key("job-1")}`, s.cookie)).json.job.status).toBe("reviewable");
+    // An answers-only amendment deletes nothing, and the garbled page it could not read is flagged for hand review.
+    expect(rows.every((r) => r.change === "new")).toBe(true);
+    const detail = (await w.call("GET", `/api/notices/${NOTICE}`, s.cookie)).json;
+    expect(detail.unreadable_pages).toEqual([{ document_id: "doc-a1", page_no: 3, filename: "NRTA-SYN-26-0042-amendment-0001-answers.txt", page_count: 3, notice_version: 2 }]);
+    expect(detail.documents.find((d: any) => d.id === "doc-a1").text_quality).toBe("ocr_low");
+    expect((await w.call("GET", "/api/documents/doc-a1/pages/3", s.cookie)).json.unreadable).toBe(1);
+    expect((await w.call("GET", "/api/documents/doc-a1/pages/1", s.cookie)).json.unreadable).toBe(0);
   });
 
   it("reanalysis keeps reviewer wording, and a finished job cannot be cancelled", async () => {
