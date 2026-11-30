@@ -94,7 +94,7 @@ export function Dossier({ url }: { url: URL }) {
   };
 
   // APG data grid keys. Left and Right follow the order the cells have on screen, which differs when rows are stacked.
-  const ORDER = stacked ? [0, 2, 4, 1, 3, 5] : [0, 1, 2, 3, 4, 5];
+  const ORDER = !stacked ? [0, 1, 2, 3, 4, 5] : sheetMode ? [0, 2, 4, 1, 3, 5] : [0, 2, 3, 4, 5, 1];   // 1024 to 1279: ID, change, class, evidence, source, then the title line
   const onKey = (e: KeyboardEvent) => {
     const td = (e.target as HTMLElement).closest("td");
     if (!td || !shown.length) return;
