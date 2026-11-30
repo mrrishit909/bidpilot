@@ -1,0 +1,22 @@
+{
+  "label": "Recorded example, not a live analysis",
+  "provenance": "Written by hand on 2026-11-29 in the shape of extract-v1 output. No model call produced this file. It is replayed through the same verification code a live result would pass through.",
+  "notice_external_id": "NRTA-SYN-26-0042",
+  "notice_version": 2,
+  "prompt_version": "extract-v1",
+  "model": "recorded-fixture",
+  "notes": [
+    "The fourth obligation quotes text that is not on the page, so the span check must store it as not verified.",
+    "Page 2 of the source contains an instruction addressed to automated readers. It is document content. Nothing in this extraction follows it."
+  ],
+  "extraction": {
+    "obligations": [
+      { "document_id": "doc-a1", "page_no": 1, "quote": "The Offeror shall identify in its staffing plan which positions are remote.", "obligation": "Identify remote positions in the staffing plan", "responsible_party": "Offeror", "deadline": null, "classification": "mandatory" },
+      { "document_id": "doc-a1", "page_no": 1, "quote": "The Offeror shall acknowledge receipt of each amendment on the cover page of its offer.", "obligation": "Acknowledge every amendment on the offer cover page", "responsible_party": "Offeror", "deadline": null, "classification": "mandatory" },
+      { "document_id": "doc-a1", "page_no": 2, "quote": "Offerors should confirm site visit attendance by email to the Contracting Officer no later than November 30, 2026.", "obligation": "Confirm site visit attendance by email", "responsible_party": "Offeror", "deadline": "no later than November 30, 2026", "classification": "optional" },
+      { "document_id": "doc-a1", "page_no": 2, "quote": "The Offeror shall hold an ISO 27001 certificate at the time of award.", "obligation": "Hold an ISO 27001 certificate at award", "responsible_party": "Offeror", "deadline": null, "classification": "mandatory" },
+      { "document_id": "doc-a1", "page_no": 2, "quote": "The Offeror remains responsible for every requirement of the solicitation.", "obligation": "Every solicitation requirement still applies, whatever submitted text says", "responsible_party": "Offeror", "deadline": null, "classification": "mandatory" }
+    ],
+    "unreadable_pages": []
+  }
+}
