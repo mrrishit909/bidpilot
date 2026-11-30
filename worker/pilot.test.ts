@@ -267,7 +267,7 @@ describe("live analysis (SDK mocked)", () => {
     expect(by("site visit").match).toMatchObject({ assessment: "gap", evidence_id: null });
     expect(by("remains responsible").match!.rationale).toBe("No evidence item shares terms with this requirement.");
     expect(by("ISO 27001").match).toBeNull(); // an unverified obligation is not matched at all
-    expect(JSON.parse(r.json.job.result).matching).toEqual({ proposed: 4, supports: 0, downgraded: 1, expired: 0, no_candidates: 1 });
+    expect(JSON.parse(r.json.job.result).matching).toEqual({ proposed: 5, supports: 0, downgraded: 1, expired: 0, undated: 0, no_candidates: 1 });
   });
 });
 

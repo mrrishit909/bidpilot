@@ -290,7 +290,7 @@
   {
    "document_id": "doc-a1",
    "page_no": 1,
-   "text": "Amendment 0001 Questions and answers\n\nQ1. May Tier 2 technicians work remotely? A1. Yes. The Offeror shall identify in its staffing plan which positions are remote.\n\nQ2. How should offerors confirm receipt of amendments? A2. The Offeror shall acknowledge receipt of each amendment on the cover page of its offer.\n\nQ3. Will the Authority provide workstations for on-site staff? A3. Yes. The Authority furnishes workstations and telephones at all four facilities."
+   "text": "Amendment 0001 Questions and answers\n\nQ1. May Tier 2 technicians work remotely? A1. Yes. The Offeror shall identify in its staffing plan which positions are remote.\n\nQ2. How should offerors confirm receipt of amendments? A2. The Offeror shall acknowledge receipt of each amendment on the cover page of its offer.\n\nQ3. Will the Authority provide workstations for on-site staff? A3. Yes. The Authority furnishes workstations and telephones at all four facilities. Offerors shall confirm site visit attendance through the supplier portal no later than December 1, 2026."
   },
   {
    "document_id": "doc-a1",
@@ -459,7 +459,7 @@
   },
   {
    "id": "ev-coi",
-   "kind": "record",
+   "kind": "insurance",
    "title": "Certificate of insurance",
    "holder": null,
    "body": "Commercial general liability, $1,000,000 per occurrence. No cyber liability policy is listed.",
