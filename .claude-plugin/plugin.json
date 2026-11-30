@@ -1,0 +1,6 @@
+{
+  "name": "bidpilot",
+  "description": "Review an amended solicitation clause against a company evidence list: what changed, what is new or deleted, what lacks evidence, with verbatim quotes. Works with no API key.",
+  "version": "0.1.0",
+  "skills": "./.claude/skills/"
+}
