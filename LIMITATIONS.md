@@ -16,6 +16,8 @@ Stated plainly, as of this commit.
 
 ## Heuristics with known ceilings
 
+- "Unchanged" includes a word-set overlap of 0.95 or more when the number-bearing words are the same. In a sentence of 40 words or more, a single changed word that is not a number (a weekday, a place, "shall" to "may") would therefore still read as unchanged.
+- A conflict is flagged only if the model reports it; code checks the flag but does not search for conflicts itself.
 - "Changed" means a word-set overlap of 0.6 or more with an earlier obligation. The threshold was set on the synthetic case, not evaluated on real documents. A heavily reworded obligation will show as one deletion plus one new row.
 - Evidence candidates are picked by shared keywords, three at most. Relevant evidence that uses different words is not offered to the model.
 - A page counts as unreadable when it has fewer than 20 letters or digits. There is no OCR: a scanned document is held for a person and not analysed.

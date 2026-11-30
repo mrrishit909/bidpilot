@@ -14,7 +14,7 @@ const ASSESS: Record<string, string> = { supports: "supports", partial: "partly 
 /* ---------- evidence ---------- */
 type Ev = { id: string; kind: string; title: string; holder: string | null; body: string; valid_from_date: string | null; valid_to_date: string | null; used_by: { requirement_id: string; assessment: string }[] };
 type EvData = { profile: { legal_name: string; uei: string | null; naics: string | null; set_asides: string | null; summary: string | null } | null; items: Ev[] };
-const KIND: Record<string, string> = { certification: "Certifications", past_performance: "Past performance", policy: "Policies and plans", record: "Company records", resume: "Resumes" };
+const KIND: Record<string, string> = { clearance: "Clearances", insurance: "Insurance", certification: "Certifications", past_performance: "Past performance", policy: "Policies and plans", record: "Company records", resume: "Resumes" };
 
 export function Evidence() {
   const q = useApi<EvData>("/api/evidence");

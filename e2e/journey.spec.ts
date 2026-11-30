@@ -153,14 +153,19 @@ test("recorded analysis: labeled, resumable, and an unverified quote is never hi
   await expect(page.getByRole("heading", { name: "No obligations for Amendment 0001 yet" })).toBeVisible();
   await expect(page.locator(".due.old")).toContainText("superseded");
   await page.getByRole("button", { name: "Run the recorded analysis" }).dblclick(); // a double click must not create two jobs
-  await expect(page.locator(".panel .stat")).toContainText("Recorded analysis finished: 5 obligations drafted, 1 with a passage that could not be verified, 1 page that could not be read.");
-  await expect(page.locator(".panel .stat")).toContainText("4 evidence matches proposed, 1 claim of support refused because its evidence quote was not found.");
-  await expect(page.locator("tbody tr")).toHaveCount(5);
+  await expect(page.locator(".panel .stat")).toContainText("Recorded analysis finished: 6 obligations drafted, 1 with a passage that could not be verified, 1 page that could not be read.");
+  await expect(page.locator(".panel .stat")).toContainText("5 evidence matches proposed, 1 claim of support refused because its evidence quote was not found.");
+  await expect(page.locator("tbody tr")).toHaveCount(6);
   // The recorded matching claimed support with a quote that is not in the evidence item: shown as a gap, never as support.
   await page.locator("tbody tr", { hasText: "Identify remote positions" }).locator("td").first().click();
   await expect(side(page).locator(".facts")).toContainText("NOT found in the item");
   await expect(side(page).locator(".facts")).toContainText("Set by rule");
   await expect(side(page).getByRole("button", { name: "Approve match" })).toBeDisabled();
+  // Two answers disagree about how to confirm the site visit: both rows carry the flag, in words.
+  await expect(page.locator("tbody tr", { hasText: "Conflict" })).toHaveCount(2);
+  await page.locator("tbody tr", { hasText: "through the supplier portal" }).locator("td").first().click();
+  await expect(side(page).locator(".warn").first()).toContainText("Conflict flagged with");
+  await expect(side(page).locator(".warn").first()).toContainText("Answer 3 says the supplier portal by December 1; answer 4 says email by November 30.");
   const invented = page.locator("tbody tr", { hasText: "ISO 27001" });
   await expect(invented).toContainText("Not verified");
   await invented.locator("td").first().click();
@@ -175,7 +180,7 @@ test("recorded analysis: labeled, resumable, and an unverified quote is never hi
   await expect(unread.locator(".page")).toContainText("[image not read]");
   // Refresh: the job view comes back from the server.
   await page.reload();
-  await expect(page.locator("tbody tr")).toHaveCount(5);
+  await expect(page.locator("tbody tr")).toHaveCount(6);
   await expect(page.locator(".panel:not(.old)")).toContainText("Last run: reviewable, recorded example");
   await page.getByRole("link", { name: "Usage", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Fixture mode: no model calls, no spend");

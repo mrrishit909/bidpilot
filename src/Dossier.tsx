@@ -270,7 +270,7 @@ export function Dossier({ url }: { url: URL }) {
                   <tr key={r.id} data-id={r.id} aria-selected={cur?.id === r.id} className={r.ignored ? "ign" : undefined}
                     onClick={(e) => { const k = ((e.target as HTMLElement).closest("td") as HTMLTableCellElement | null)?.cellIndex ?? 0; cell(r.id, k)?.focus(); openRow(r.id, k); }}>
                     <td {...t(0)}>{r.id}</td>
-                    <td {...t(1)}>{title(r)}{r.ignored && <> <span className="tag igt">Ignored</span></>}{r.stale && <> <span className="tag igt">Stale</span></>}{r.span_status !== "verified" && <> <span className="tag igt e-gap">Not verified</span></>}</td>
+                    <td {...t(1)}>{title(r)}{r.ignored && <> <span className="tag igt">Ignored</span></>}{r.stale && <> <span className="tag igt">Stale</span></>}{r.span_status !== "verified" && <> <span className="tag igt e-gap">Not verified</span></>}{r.conflicts.length > 0 && <> <span className="tag igt e-gap">Conflict</span></>}</td>
                     <td {...t(2)}><span className={`tag c-${r.change}`}>{CHG[r.change]}</span></td>
                     <td {...t(3)}>{CLASS[r.classification]}</td>
                     <td {...t(4)}>{r.approved_fact ? <span className="tag e-approved">Approved</span> : <span className={`tag e-${r.status}`}>{EV[r.status]}</span>}{r.status === "gap" && <span className="own">{name(r.match!.assigned_to)}</span>}</td>
@@ -408,6 +408,8 @@ function Viewer({ r, versions, rowCurrent, busy, stat, name, onAssign, onReview,
       {page.error ? <div className="warn" role="alert"><b>The source page did not load.</b> {page.error.message} <button className="btn quiet" onClick={() => void page.reload()}>Try again</button></div>
         : !p ? <p className="loading" aria-busy="true">Loading the source page</p> : <>
         <p className="cite"><span className={superseded ? "old" : undefined}>{vName}, issued {fmtDate(p.posted_date)}{superseded ? " (superseded)" : ""}</span><span>Page {p.page_no} of {p.page_count}</span></p>
+        {!old && r.conflicts.map((c) => <p key={c.id} className="warn"><b>Conflict flagged with {c.id}.</b> {c.reason} The two passages cannot both be followed. Read both before relying on either; nothing has been resolved for you.</p>)}
+        {!old && r.span_count > 1 && <p className="note">This wording appears {r.span_count} times on the page. The first occurrence is highlighted.</p>}
         {p.unreadable === 1 && <p className="warn"><b>This page could not be read.</b> Review it by hand before relying on anything drafted from it.</p>}
         {!old && r.span_status !== "verified" && <p className="warn"><b>Passage not verified.</b> {r.span_status === "ambiguous" ? "The quoted wording appears more than once on this page" : "The quoted wording could not be matched to the text of this page"}
           {p.text_quality !== "text" ? " (low-confidence scan)" : ""}, so nothing is highlighted and the row is marked uncertain. Quoted as: "{r.quote}" Read the page before relying on this row.</p>}
@@ -427,10 +429,11 @@ function Viewer({ r, versions, rowCurrent, busy, stat, name, onAssign, onReview,
       )}
       <dl className="facts">
         <dt>Responsible</dt><dd>{r.responsible_party === "Contractor" ? "Contractor, after award" : r.responsible_party === "Offeror" ? "Offeror, in the offer" : r.responsible_party ?? "Not stated"}</dd>
-        <dt>Deadline</dt><dd>{r.deadline ?? "No date stated"}{r.supersedes && r.supersedes.deadline && r.supersedes.deadline !== r.deadline ? <> <del>{r.supersedes.deadline}</del></> : null}</dd>
+        <dt>Deadline</dt><dd>{r.deadline ?? (r.deadline_dropped ? "Deadline not found on the page. One was drafted, but its wording is not in the passage or on this page, so it was not kept." : "No date stated")}{r.supersedes && r.supersedes.deadline && r.supersedes.deadline !== r.deadline ? <> <del>{r.supersedes.deadline}</del></> : null}</dd>
         <dt>Evidence</dt><dd>{m ? <><b>{EV[r.status]}{r.status === "gap" ? `, owner ${name(m.assigned_to)}` : ""}.</b> {m.evidence_title ? `${m.evidence_title}${m.evidence_holder ? ` (${m.evidence_holder})` : ""}: ` : ""}{ASSESS[m.assessment]}. {m.rationale}
           {m.evidence_quote && <> Quoted from the item{m.evidence_quote_verified ? "" : " (NOT found in the item)"}: "{m.evidence_quote}"</>}
           {m.decided_by_rule && <> <span className="tag">Set by rule</span></>}
+          {m.validity_date_missing && <> <b>Validity date missing: this cannot count as full support.</b></>}
           {m.expired_before_due && <> <b>Expired {m.evidence_valid_to}, before the offer is due.</b></>}</> : r.change === "deleted" ? "Deleted by the amendment. No evidence is needed." : "Not assessed. No evidence match has been drafted for this row."}</dd>
         {m && <><dt>Review</dt><dd>{m.review_status === "approved" ? (r.approved_fact ? `Approved by ${name(m.reviewed_by)}. Exported as an approved fact.` : `Marked approved by ${name(m.reviewed_by)}, but it no longer qualifies: ${r.approval_blocked}`)
           : m.review_status === "rejected" ? `Rejected by ${name(m.reviewed_by)}. Exported as an open gap.` : r.approvable ? "Proposed. Waiting for a reviewer. Exported as an open gap until approved." : "Open gap."}</dd></>}
