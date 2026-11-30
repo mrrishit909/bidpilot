@@ -129,7 +129,7 @@ const EVIDENCE = [
   E("ev-itil", "certification", "ITIL 4 Foundation certificate", "Desmond Achterberg-Liu", "ITIL 4 Foundation in IT Service Management. Certificate copy on file.", "2024-03-14", "2027-03-14"),
   E("ev-netplus", "certification", "CompTIA Network+ certificate", "Tomás Echeverría-Sandoval", "CompTIA Network+. Not renewed. This is not a Security+ certificate.", "2022-08-02", "2025-08-02"),
   E("ev-aplus", "certification", "CompTIA A+ roster", null, "7 of 13 technicians assigned to the service desk hold a current CompTIA A+ (54 percent)."),
-  E("ev-pp-calloway", "past_performance", "Calloway County Public Schools help desk", null, "Tier 1 and Tier 2 help desk for about 1,400 users, 2022 to 2025. The school district is fictional.", "2022-07-01", "2025-06-30"),
+  E("ev-pp-calloway", "past_performance", "Calloway County Public Schools help desk", null, "Tier 1 and Tier 2 help desk for about 1,400 users, 2022 to 2025. The school district is fictional."),   // no validity dates: a finished contract period is not an expiry
   E("ev-service-report", "past_performance", "Service report, Calloway County Public Schools", null, "Company-reported, not audited. Calls answered within 45 seconds: 88 percent. First-contact resolution is measured on calls only."),
   E("ev-monthly-report", "past_performance", "Sample monthly service level report", null, "Monthly report template with call, incident and resolution measures."),
   E("ev-transition", "past_performance", "Transition plan from the Calloway County contract", null, "Transition-in completed in 38 calendar days. Includes a transition-out section."),

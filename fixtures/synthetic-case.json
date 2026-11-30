@@ -326,8 +326,8 @@
    "title": "Calloway County Public Schools help desk",
    "holder": null,
    "body": "Tier 1 and Tier 2 help desk for about 1,400 users, 2022 to 2025. The school district is fictional.",
-   "valid_from_date": "2022-07-01",
-   "valid_to_date": "2025-06-30"
+   "valid_from_date": null,
+   "valid_to_date": null
   },
   {
    "id": "ev-service-report",
