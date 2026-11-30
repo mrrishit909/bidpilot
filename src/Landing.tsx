@@ -87,7 +87,7 @@ export function Landing() {
       <section className="price" aria-label="Price">
         <div>
           <p><strong>Planned price: $199 per month per bid team, up to five people.</strong></p>
-          <p className="note">Not on sale yet, and the price is a hypothesis. The agency, the solicitation, the vendor and every person named here are fictional. Sample results are a recorded example, not a live analysis. <Link to="/pricing">See what the price would include and the pilot offer</Link>.</p>
+          <p className="note">Not on sale yet, and the price is a hypothesis. The agency, the solicitation, the vendor and every person named here are fictional. Sample results are a recorded example, not a live analysis. <Link to="/pricing">See what the price would include and the pilot offer</Link>, or take the <a href="/walkthrough/">two-minute walkthrough</a>.</p>
         </div>
         <a className="btn" href="/dossier" onClick={open("/dossier")}>Open the sample dossier</a>
       </section>

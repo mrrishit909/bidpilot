@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BidPilot walkthrough: does the bid still hold after the amendment?</title>
+<meta name="description" content="A four-step, self-guided walkthrough with synthetic data: see what an amendment changed, check the evidence, decide.">
+<style>
+:root{--ink:#14213A;--paper:#F4F6FA;--sheet:#fff;--cobalt:#1F45C4;--wash:#E6ECFB;--slate:#4A566E;--oxide:#9A3412;--rule:#C5CCDA;
+  --serif:Georgia,"Times New Roman",serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/24px var(--sans)}
+h1,h2,h3,p,ol,ul,dl,dd,figure{margin:0;padding:0}
+ol,ul{list-style:none}
+main{max-width:1040px;margin:0 auto;padding:20px 16px 48px}
+:focus-visible{outline:3px solid var(--cobalt);outline-offset:2px}
+h1:focus,h2:focus{outline:none}
+.eyebrow{font:600 13px/20px var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--slate)}
+h1{font:600 28px/34px var(--serif);margin:4px 0 8px;max-width:26ch}
+h2{font:600 22px/28px var(--serif);margin-bottom:6px}
+.lede{max-width:60ch;color:var(--slate)}
+.steps{display:flex;gap:6px;margin:20px 0 16px;border-bottom:1px solid var(--ink);overflow-x:auto}
+.steps button{flex:none;min-height:44px;padding:0 12px;border:0;border-bottom:3px solid transparent;background:none;font:600 15px/20px var(--sans);color:var(--slate);cursor:pointer}
+.steps button[aria-current]{color:var(--cobalt);border-bottom-color:var(--cobalt)}
+.btn{min-height:44px;padding:8px 16px;border:2px solid var(--cobalt);background:var(--cobalt);color:#fff;font:600 16px/22px var(--sans);border-radius:2px;cursor:pointer}
+.btn.quiet{background:transparent;color:var(--cobalt)}
+.btn[aria-pressed=true]{background:var(--ink);border-color:var(--ink)}
+.btn:disabled{background:transparent;border-color:var(--rule);border-style:dashed;color:var(--slate);cursor:not-allowed}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px}
+.pair{display:grid;gap:16px;margin-top:12px}
+.sheet{background:var(--sheet);border:1px solid var(--rule);box-shadow:0 12px 24px -18px rgba(20,33,58,.45);padding:16px 18px 20px}
+.sheet figcaption{font:600 13px/20px var(--sans);color:var(--slate);border-bottom:1px solid var(--ink);padding-bottom:6px;margin-bottom:10px}
+.sheet figcaption b{display:block;color:var(--ink);font-size:15px}
+.sheet p{font:400 17px/27px var(--serif);margin-bottom:10px}
+del,ins{text-decoration:none;transition:background-color .25s,color .25s}
+.on del{color:var(--oxide);text-decoration:line-through}
+.on ins{background:var(--wash);text-decoration:underline 2px var(--cobalt);text-underline-offset:4px;font-weight:600;padding:0 2px}
+mark{background:var(--wash);color:var(--ink);text-decoration:underline 2px var(--cobalt);text-underline-offset:4px}
+.list li{border-top:1px solid var(--rule);padding:12px 0;display:grid;gap:4px}
+.list h3{font:600 18px/24px var(--serif)}
+.id{font:700 13px/20px var(--sans);letter-spacing:.06em;color:var(--cobalt)}
+.was{color:var(--oxide);text-decoration:line-through}
+.now{font-weight:600}
+.tag{display:inline-block;font:600 13px/18px var(--sans);padding:1px 7px;border:1px solid;border-radius:2px}
+.ok{color:var(--cobalt)}
+.gap{background:var(--oxide);border-color:var(--oxide);color:#fff}
+.find{border-left:4px solid var(--cobalt);background:var(--wash);padding:12px 14px;margin-top:12px}
+.find.bad{border-left-color:var(--oxide);background:var(--sheet)}
+.pick{display:grid;gap:8px;margin-top:12px}
+.pick button{text-align:left;min-height:44px;padding:10px 12px;border:1px solid var(--slate);background:var(--sheet);font:400 16px/22px var(--sans);color:var(--ink);cursor:pointer;border-left:4px solid transparent}
+.pick button[aria-pressed=true]{background:var(--wash);border-left-color:var(--cobalt)}
+select{min-height:44px;padding:0 8px;border:1px solid var(--slate);background:var(--sheet);font:400 16px/22px var(--sans);color:var(--ink);max-width:100%}
+label{font-weight:600;font-size:15px;display:grid;gap:4px}
+fieldset{border:0;padding:0;margin:12px 0 0;display:grid;gap:6px}
+legend{font-weight:600;font-size:15px;padding:0;margin-bottom:4px}
+.radio{display:flex;gap:10px;align-items:flex-start;font-weight:400;font-size:16px;min-height:44px;padding:8px 0}
+.radio input{width:22px;height:22px;margin:1px 0 0;flex:none}
+.out{border:1px solid var(--ink);background:var(--sheet);padding:14px 16px;margin-top:16px}
+.out p+p{margin-top:6px}
+.note{font-size:15px;line-height:22px;color:var(--slate);margin-top:16px;max-width:70ch}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (min-width:768px){main{padding:32px 32px 64px}h1{font-size:36px;line-height:42px}.pair{grid-template-columns:1fr 1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">BidPilot walkthrough · synthetic data · nothing is sent anywhere</p>
+  <h1 id="title" tabindex="-1">Amendment 0002 landed. Does the bid still hold?</h1>
+  <p class="lede">Four steps, about two minutes. You are the proposal lead at a small IT services contractor. The agency, the solicitation, the company and every person named are fictional.</p>
+  <nav class="steps" aria-label="Steps" id="steps"></nav>
+  <section id="panel" aria-live="off"></section>
+  <div class="row"><button class="btn quiet" id="back">Back</button><button class="btn" id="next">Next</button></div>
+  <p class="sr" role="status" id="live"></p>
+  <p class="note">This page works offline and makes no network requests. It is a recorded illustration with hand-written sample data, not a live analysis. In the product the same steps run on your own solicitation, every quote is checked against the stored page text, and only a person can approve a match.</p>
+</main>
+<script>
+"use strict";
+// All data is synthetic. Clause L.3 and section C.5 of the fictional solicitation NRTA-SYN-26-0042.
+var ORIGINAL = "L.3 Offers are due by 2:00 PM Eastern Time on December 11, 2026. Questions shall be submitted in writing no later than November 27, 2026. Offers shall be submitted through the Authority's supplier portal; emailed or hand-delivered offers will not be considered. Resumes for key personnel shall not exceed two (2) pages each.";
+var AMENDED = "L.3 Offers are due by 4:00 PM Eastern Time on December 18, 2026. Questions shall be submitted in writing no later than December 4, 2026. Offers shall be submitted through the Authority's supplier portal; emailed or hand-delivered offers will not be considered. Resumes for key personnel shall not exceed three (3) pages each. Each offer shall include a copy of every certification required by C.5.";
+var OBLIGATIONS = [
+  { id: "R-27", title: "Offers due 4:00 PM ET, December 18, 2026", quote: "Offers are due by 4:00 PM Eastern Time on December 18, 2026." },
+  { id: "R-28", title: "Written questions no later than December 4, 2026", quote: "Questions shall be submitted in writing no later than December 4, 2026." },
+  { id: "R-29", title: "Submit through the supplier portal only", quote: "Offers shall be submitted through the Authority's supplier portal; emailed or hand-delivered offers will not be considered." },
+  { id: "R-14", title: "Key personnel resumes limited to three pages each", quote: "Resumes for key personnel shall not exceed three (3) pages each." },
+  { id: "R-30", title: "Include a copy of every certification required by C.5", quote: "Each offer shall include a copy of every certification required by C.5." }
+];
+var PAGE = ["C.5(a) ", "The Offeror shall propose one (1) Service Desk Manager holding a current ITIL 4 Foundation certificate.", " C.5(b) ", "The Offeror shall propose one (1) Information Security Lead holding a current CompTIA Security+ certification, or an equivalent baseline certification accepted by the Contracting Officer in writing."];
+var CREDENTIALS = [
+  { id: "R-11", part: 1, title: "Service Desk Manager with a current ITIL 4 Foundation certificate", ok: true,
+    finding: "Supported. Certificate on file: Desmond Achterberg-Liu, ITIL 4 Foundation, valid to 2027-03-14, after the offer is due." },
+  { id: "R-12", part: 3, title: "Information Security Lead with a current CompTIA Security+ certification (new in Amendment 0002)", ok: false,
+    finding: "Not supported. There is no Security+ certificate in the company file. The nearest item is a CompTIA Network+ certificate that expired 2025-08-02. That is not a match, and an expired certificate cannot support a requirement." }
+];
+var PEOPLE = ["Priya Venkataraghavan", "Desmond Achterberg-Liu", "Halima Oyelaran-Whitfield"];
+var STEPS = ["1. The clause, twice", "2. What changed", "3. Can we prove it?", "4. Decide"];
+var state = { step: 0, diff: false, cred: null, owner: "", choice: "" };
+
+function el(tag, attrs, kids) {
+  var e = document.createElement(tag);
+  for (var k in attrs || {}) { if (k === "text") e.textContent = attrs[k]; else if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); }
+  (kids || []).forEach(function (c) { e.append(c); });
+  return e;
+}
+// Word-level diff by longest common subsequence. Returns [op, word] pairs: -1 removed, 0 kept, 1 added.
+function diffWords(a, b) {
+  var A = a.split(/\s+/), B = b.split(/\s+/), n = A.length, m = B.length, L = [], i, j, out = [];
+  for (i = 0; i <= n; i++) L.push(new Array(m + 1).fill(0));
+  for (i = n - 1; i >= 0; i--) for (j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  i = 0; j = 0;
+  while (i < n && j < m) { if (A[i] === B[j]) { out.push([0, A[i]]); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) out.push([-1, A[i++]]); else out.push([1, B[j++]]); }
+  while (i < n) out.push([-1, A[i++]]);
+  while (j < m) out.push([1, B[j++]]);
+  return out;
+}
+var D = diffWords(ORIGINAL, AMENDED);
+function words(side) {
+  var p = el("p");
+  D.forEach(function (d) {
+    if ((d[0] < 0 && side > 0) || (d[0] > 0 && side < 0)) return;
+    p.append(d[0] === 0 ? d[1] : el(d[0] < 0 ? "del" : "ins", { text: d[1] }), " ");
+  });
+  return p;
+}
+// The change list is computed from the diff: each changed run is attributed to the obligation whose quote contains it.
+function changes() {
+  var starts = [], pos = 0, list = [], j = 0, k;
+  AMENDED.split(/\s+/).forEach(function (w) { pos = AMENDED.indexOf(w, pos); starts.push(pos); pos += w.length; });
+  function owner(idx) { var at = starts[Math.min(idx, starts.length - 1)]; return OBLIGATIONS.filter(function (o) { var s = AMENDED.indexOf(o.quote); return at >= s && at < s + o.quote.length; })[0]; }
+  for (k = 0; k < D.length; k++) {
+    if (D[k][0] === 0) { j++; continue; }
+    var del = [], ins = [], first = j;
+    for (; k < D.length && D[k][0] !== 0; k++) { if (D[k][0] < 0) del.push(D[k][1]); else { ins.push(D[k][1]); j++; } }
+    var o = owner(first);
+    if (o) { var c = list.filter(function (x) { return x.id === o.id; })[0]; if (!c) list.push(c = { id: o.id, title: o.title, parts: [] }); c.parts.push({ was: del.join(" "), now: ins.join(" ") }); }
+    if (k < D.length) j++;
+  }
+  return list;
+}
+function say(msg) { document.getElementById("live").textContent = msg; }
+
+function render(focusHeading) {
+  var panel = document.getElementById("panel"), nav = document.getElementById("steps");
+  nav.replaceChildren.apply(nav, STEPS.map(function (label, i) {
+    var b = el("button", { text: label, onclick: function () { go(i); } });
+    if (i === state.step) b.setAttribute("aria-current", "step");
+    return b;
+  }));
+  var kids = [];
+  if (state.step === 0) {
+    var orig = el("figure", { class: "sheet" }, [el("figcaption", {}, [el("b", { text: "Original" }), "Issued Nov 9, 2026 · page 34 of 60"]), words(-1)]);
+    var amd = el("figure", { class: "sheet" }, [el("figcaption", {}, [el("b", { text: "Amendment 0002" }), "Issued Nov 24, 2026 · page 34 of 62"]), words(1)]);
+    kids = [el("h2", { tabindex: "-1", text: "One clause, two versions" }),
+      el("p", { text: "Read clause L.3 as it was issued and as Amendment 0002 left it. Then mark what moved." }),
+      el("div", { class: "row" }, [el("button", { class: "btn", "aria-pressed": String(state.diff), text: "Show what Amendment 0002 changed",
+        onclick: function () { state.diff = !state.diff; render(); say(state.diff ? "Changed words are marked: removed words struck in the original, added words underlined in the amendment." : "Marks hidden."); } })]),
+      el("div", { class: "pair" + (state.diff ? " on" : "") }, [orig, amd])];
+  } else if (state.step === 1) {
+    var list = changes();
+    kids = [el("h2", { tabindex: "-1", text: "Amendment 0002 changed " + list.length + " obligations in this clause" }),
+      el("p", { text: "This list is computed from the word-level difference, not written by hand. The deadline moved, and one obligation is new." }),
+      el("ol", { class: "list" }, list.map(function (c) {
+        return el("li", {}, [el("span", { class: "id", text: c.id }), el("h3", { text: c.title })].concat(c.parts.map(function (p) {
+          return p.was ? el("p", {}, ["Was ", el("span", { class: "was", text: p.was }), " now ", el("span", { class: "now", text: p.now || "removed" })]) : el("p", {}, ["Added: ", el("span", { class: "now", text: p.now })]);
+        })));
+      }))];
+  } else if (state.step === 2) {
+    var chosen = CREDENTIALS.filter(function (c) { return c.id === state.cred; })[0];
+    var page = el("p");
+    PAGE.forEach(function (t, i) { page.append(chosen && chosen.part === i ? el("mark", { text: t }) : t); });
+    kids = [el("h2", { tabindex: "-1", text: "The new certification rule points at section C.5" }),
+      el("p", { text: "R-30 says every certification required by C.5 must come with the offer. C.5 names two. Select each to read its passage and what the company file shows." }),
+      el("div", { class: "pick" }, CREDENTIALS.map(function (c) {
+        return el("button", { "aria-pressed": String(state.cred === c.id), onclick: function () { state.cred = c.id; render(); say(c.id + ": " + c.finding); } },
+          [el("b", { text: c.id + " " }), c.title, " ", state.cred === c.id || (state.seen || {})[c.id] ? el("span", { class: "tag " + (c.ok ? "ok" : "gap"), text: c.ok ? "Supported" : "Gap" }) : ""]);
+      })),
+      el("figure", { class: "sheet", style: "margin-top:12px" }, [el("figcaption", {}, [el("b", { text: "Amendment 0002, page 12 of 62" }), "Section C.5 Key personnel and staffing"]), page])];
+    if (chosen) { state.seen = state.seen || {}; state.seen[chosen.id] = true; kids.push(el("div", { class: "find" + (chosen.ok ? "" : " bad") }, [el("b", { text: chosen.id + ". " }), chosen.finding])); }
+  } else {
+    var owner = el("select", { id: "owner", onchange: function (e) { state.owner = e.target.value; render(); } }, [el("option", { value: "", text: "Choose an owner" })].concat(PEOPLE.map(function (p) { var o = el("option", { text: p }); if (p === state.owner) o.selected = true; return o; })));
+    var radios = [["keep", "Keep staff on the bid. The gap has an owner and a date."], ["stop", "Stop work on this bid. The gap cannot be closed in time."]].map(function (r) {
+      var input = el("input", { type: "radio", name: "choice", value: r[0], onchange: function () { state.choice = r[0]; render(); } });
+      if (state.choice === r[0]) input.checked = true;
+      return el("label", { class: "radio" }, [input, el("span", { text: r[1] })]);
+    });
+    kids = [el("h2", { tabindex: "-1", text: "One credential is proven, one is missing. You decide." }),
+      el("p", { text: "BidPilot does not decide and never submits an offer. It shows that R-12 has no supporting evidence, refuses to let anyone approve it as a fact, and asks who will close the gap before December 18." }),
+      el("label", { style: "margin-top:12px" }, ["Owner for the Security+ gap (R-12)", owner]),
+      el("fieldset", {}, [el("legend", { text: "Your call" })].concat(radios))];
+    if (state.choice) {
+      var keep = state.choice === "keep";
+      kids.push(el("div", { class: "out", role: "status" }, [
+        el("p", {}, [el("b", { text: keep ? "Decision recorded: keep staff on the bid." : "Decision recorded: stop work on this bid." })]),
+        el("p", { text: "Approved fact: Service Desk Manager, ITIL 4 Foundation (R-11)." }),
+        el("p", { text: "Open gap: Information Security Lead, Security+ (R-12). Owner: " + (state.owner || "nobody yet") + "." + (keep && !state.owner ? " A gap with no owner is how a bid fails at the last hour: choose one above." : "") }),
+        el("p", { text: "Offers are due Fri, Dec 18, 2026, 4:00 PM ET. The original date, Dec 11 at 2:00 PM, is superseded but still on record." })]));
+    }
+  }
+  panel.replaceChildren.apply(panel, kids);
+  document.getElementById("back").disabled = state.step === 0;
+  var next = document.getElementById("next");
+  next.textContent = state.step === STEPS.length - 1 ? "Start over" : "Next: " + STEPS[state.step + 1].slice(3);
+  if (focusHeading) { var h = panel.querySelector("h2"); h.focus(); say("Step " + (state.step + 1) + " of " + STEPS.length + ": " + h.textContent); }
+}
+function go(i) { state.step = Math.max(0, Math.min(STEPS.length - 1, i)); render(true); }
+document.getElementById("back").addEventListener("click", function () { go(state.step - 1); });
+document.getElementById("next").addEventListener("click", function () {
+  if (state.step === STEPS.length - 1) { state = { step: 0, diff: false, cred: null, owner: "", choice: "" }; render(true); } else go(state.step + 1);
+});
+render(false);
+</script>
+</body>
+</html>
