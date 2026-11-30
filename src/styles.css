@@ -335,10 +335,27 @@ dialog::backdrop{background:rgba(20,33,58,.5)}
   body.ws #root{height:100%;display:flex;flex-direction:column}
   body.ws main{flex:1;min-height:0}
   .dossier{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);height:100%;max-width:1440px;margin:0 auto}
-  .matrix{overflow:auto;padding:0 24px 0 32px;border-right:1px solid var(--ink)}
+  .matrix{overflow:auto;padding:0 24px 0 32px;border-right:1px solid var(--ink);margin:0;width:100%;min-width:0}   /* auto margins would size it to its content, not its column */
   .side{display:block;padding:16px 32px 16px 24px;min-height:0;overflow:auto}
   .side .page{max-height:46vh;overflow:auto;flex:0 0 auto}
   .d-head{grid-template-columns:1fr}
+}
+@media (min-width:1024px) and (max-width:1279px){
+  /* The matrix column is about 600px here. The head is compacted and each row takes two lines, so five rows fit above the fold at 1024x768. */
+  .d-head{padding:12px 0 8px;gap:8px;grid-template-columns:minmax(0,1fr)}
+  .d-head>*{min-width:0}
+  .d-head h1{font-size:22px;line-height:28px;margin:2px 0}
+  .d-head .meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .due{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;padding:6px 12px}
+  .due strong{font-size:18px;line-height:26px}
+  .amd-note{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .toolrow{display:flex;align-items:center;gap:12px;overflow-x:auto;border-top:1px solid var(--ink);padding:6px 3px}
+  .toolrow .vers,.toolrow .filters,.toolrow .chips{flex:none;flex-wrap:nowrap;overflow:visible;border:0;padding:0;margin:0;max-width:none}
+  .toolrow .vers button,.toolrow .filters label{white-space:nowrap}
+  .count{padding:2px 0 6px}
+  .grid tr{grid-template-columns:auto auto auto 1fr auto;grid-template-areas:"id chg k ev src" "t t t t t";padding:3px 8px 3px 12px}
+  .grid td{padding:2px}
+  .grid td:nth-child(4){justify-self:start}
 }
 @media (min-width:1280px){
   .d-head{grid-template-columns:1fr auto}

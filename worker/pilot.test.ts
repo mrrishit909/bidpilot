@@ -121,15 +121,24 @@ describe("pilot upload", () => {
 describe("share link", () => {
   it("opens one export by an unguessable token until it expires or is revoked, and only its own workspace can manage it", async () => {
     const w = world(), a = await w.start(), b = await w.start();
+    await w.call("POST", "/api/requirements/R-11/review", a.cookie, { version: 1, decision: "approved" });
     await w.call("POST", "/api/exports", a.cookie, { idempotency_key: "share-export-1", notice_id: NOTICE, version: 3 });
     const made = await w.call("POST", "/api/exports/share-export-1/share", a.cookie, { expires_in_days: 7 });
     expect(made.status).toBe(201);
     const token: string = made.json.token;
     expect(token.length).toBeGreaterThanOrEqual(43); // 32 random bytes
     expect(w.raw.prepare("SELECT share_token_hash FROM exports WHERE id = 'share-export-1'").get()).toEqual({ share_token_hash: sha(token) });
+    // After the snapshot, R-05 is approved in the workspace. The shared copy must not change.
+    await w.call("POST", "/api/requirements/R-05/review", a.cookie, { version: 1, decision: "approved" });
     const open = await w.call("GET", `/api/shared/${token}`); // no cookie
     expect(open.status).toBe(200);
     expect(open.json.snapshot.notice.id).toBe(NOTICE);
+    // The public copy shows open gaps as open: only the one row approved before the snapshot is a fact.
+    const shared = open.json.snapshot.rows as { id: string; status: string; approved_evidence: string | null; reviewed_by: string | null }[];
+    expect(shared.filter((r) => r.status === "approved_fact").map((r) => r.id)).toEqual(["R-11"]);
+    expect(shared.find((r) => r.id === "R-12")).toMatchObject({ status: "open_gap", approved_evidence: null, reviewed_by: null });
+    expect(shared.find((r) => r.id === "R-05")).toMatchObject({ status: "open_gap", approved_evidence: null });
+    expect(shared.every((r) => (r.status === "approved_fact") === (r.approved_evidence != null))).toBe(true);
     expect((await w.call("GET", `/api/shared/${token.slice(0, -1)}x`)).status).toBe(404);
     // The other workspace can neither create, replace nor revoke the link, and listing shows only its own exports.
     expect((await w.call("POST", "/api/exports/share-export-1/share", b.cookie, {})).status).toBe(404);

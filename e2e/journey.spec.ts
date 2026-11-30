@@ -120,6 +120,13 @@ test("demo journey: amendment diff, source passage, gap assignment, approval, CS
   await expect(guest.getByRole("heading", { level: 1 })).toHaveText("Managed IT Service Desk and End-User Support");
   await expect(guest.getByText("Shared read-only copy.")).toBeVisible();
   await expect(guest.locator('tr[data-row="R-12"]')).toContainText("Halima Oyelaran-Whitfield");
+  // The public page shows exactly the three approved rows as facts; proposed and unsupported rows are open gaps.
+  await expect(guest.getByRole("heading", { name: "Approved facts (3)" })).toBeVisible();
+  const facts = guest.locator("section", { has: guest.getByRole("heading", { name: /^Approved facts/ }) });
+  await expect(facts.locator("tbody tr")).toHaveCount(3);
+  await expect(facts).not.toContainText("Information Security Lead");
+  await expect(facts).not.toContainText("existing ticketing system"); // R-05: proposed, never approved
+  await expect(guest.locator('tr[data-row="R-05"]')).toContainText("Proposed match, not yet approved by a reviewer.");
   await page.getByRole("button", { name: "Revoke share link" }).click();
   await expect(page.locator("[data-export]")).toContainText("Its share link was revoked.");
   await guest.reload();
@@ -260,6 +267,18 @@ test.describe("phone, 390 by 844", () => {
     await expect(row(page, "R-12").locator("td").nth(2)).toBeFocused();
     await expect(row(page, "R-12")).toContainText("Desmond Achterberg-Liu");
   });
+});
+
+test("dossier at 1024 by 768: page beside the matrix, and at least five whole rows in the first viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await start(page);
+  await expect(side(page).locator("mark")).toBeVisible();
+  const whole = await page.locator("tbody tr").evaluateAll((trs) => trs.filter((t) => t.getBoundingClientRect().top >= 0 && t.getBoundingClientRect().bottom <= innerHeight).length);
+  expect(whole).toBeGreaterThanOrEqual(5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // Two-line rows: Right walks the first line (ID, change, class, evidence, source) and then reaches the title.
+  await row(page, "R-02").locator("td").first().focus();
+  for (const k of [2, 3, 4, 5, 1]) { await page.keyboard.press("ArrowRight"); await expect(row(page, "R-02").locator("td").nth(k)).toBeFocused(); }
 });
 
 test("unknown address: real 404 status and an accessible page", async ({ page }) => {
