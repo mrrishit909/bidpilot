@@ -4,10 +4,10 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import { d1, newId, readSession, signSession, type Session } from "./lib";
+import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
 import { RECORDED_LABEL, buildSnapshot, findRequirement, getJob, listRequirements, recordedFor, runJob, seedDemo, snapshotCsv, wipeWorkspace, type Snapshot, type Sql } from "./domain";
 
-type Env = { DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
+type Env = { ADMIN_TOKEN?: string; DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
 type Who = Session & { name: string; db: Sql };
 type App = { Bindings: Env; Variables: { s: Who } };
 type C = Context<App>;
@@ -76,10 +76,26 @@ app.post("/api/demo/start", async (c) => {
   return c.json({ workspace_id: ws, member: m, counts, expires_at: new Date(exp).toISOString() }, 201);
 });
 
+/* ---------- operator only: the product-wide spend ledger ---------- */
+
+// Not part of any workspace and never linked from the app. Disabled (404) unless ADMIN_TOKEN is set as a secret.
+app.get("/api/admin/ledger", async (c) => {
+  if (!c.env.ADMIN_TOKEN) return fail(c, 404, "not_found", "No such endpoint.");
+  // Compare digests so the comparison does not depend on where the strings differ.
+  if (await sha256Hex(c.req.header("X-Admin-Token") ?? "") !== await sha256Hex(c.env.ADMIN_TOKEN)) return fail(c, 401, "bad_token", "A valid X-Admin-Token header is required.");
+  const db = d1(c.env.DB);
+  return c.json({
+    budget: await db.first("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1"),
+    by_status: await db.all("SELECT status, COUNT(*) AS runs, COALESCE(SUM(reserved_nano), 0) AS reserved_nano, COALESCE(SUM(settled_nano), 0) AS settled_nano FROM ledger GROUP BY status ORDER BY status"),
+    recent: await db.all("SELECT run_id, created_at, purpose, model, prompt_version, status, reserved_nano, settled_nano, input_tokens, output_tokens, stop_reason FROM ledger ORDER BY created_at DESC LIMIT 50"),
+    key_configured: !!c.env.ANTHROPIC_API_KEY,
+  });
+});
+
 /* ---------- session gate ---------- */
 
 app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/demo/start") return next();
+  if (c.req.path === "/api/demo/start" || c.req.path.startsWith("/api/admin/")) return next();
   const s = await readSession(c.env.SESSION_SECRET!, getCookie(c, COOKIE));
   if (!s) return fail(c, 401, "no_session", "No session. Start the sample to continue.");
   const db = d1(c.env.DB);
@@ -147,7 +163,10 @@ app.get("/api/notices/:id", async (c) => {
   const documents = await s.db.all("SELECT id, notice_version, filename, bytes, page_count, text_quality, sha256 FROM documents WHERE workspace_id = ? AND notice_external_id = ? ORDER BY notice_version, id", s.ws, id);
   const jobs = await s.db.all("SELECT id, kind, status, mode, input, error, result, created_at, updated_at FROM jobs WHERE workspace_id = ? AND json_extract(input, '$.notice_id') = ? ORDER BY created_at DESC LIMIT 20", s.ws, id);
   const company = await s.db.first("SELECT legal_name FROM company_profile WHERE workspace_id = ?", s.ws);
-  return c.json({ id, versions: versions.map((v) => ({ ...v, recorded_available: recordedFor(id, v.version) })), documents, jobs, company, analysis_mode: mode(c) });
+  const unreadable_pages = await s.db.all(
+    `SELECT u.document_id, u.page_no, d.filename, d.page_count, d.notice_version FROM unreadable_pages u JOIN documents d ON d.workspace_id = u.workspace_id AND d.id = u.document_id
+     WHERE u.workspace_id = ? AND d.notice_external_id = ? ORDER BY d.notice_version, u.document_id, u.page_no`, s.ws, id);
+  return c.json({ id, versions: versions.map((v) => ({ ...v, recorded_available: recordedFor(id, v.version) })), documents, unreadable_pages, jobs, company, analysis_mode: mode(c) });
 });
 
 app.get("/api/notices/:id/versions/:v/requirements", async (c) => {
@@ -161,7 +180,8 @@ app.get("/api/notices/:id/versions/:v/requirements", async (c) => {
 app.get("/api/documents/:id/pages/:n", async (c) => {
   const s = c.var.s;
   const p = await s.db.first(
-    `SELECT d.id AS document_id, d.filename, d.page_count, d.text_quality, d.notice_external_id AS notice_id, d.notice_version, n.amendment_number, n.posted_date, n.is_current, p.page_no, p.text
+    `SELECT d.id AS document_id, d.filename, d.page_count, d.text_quality, d.notice_external_id AS notice_id, d.notice_version, n.amendment_number, n.posted_date, n.is_current, p.page_no, p.text,
+       EXISTS (SELECT 1 FROM unreadable_pages u WHERE u.workspace_id = p.workspace_id AND u.document_id = p.document_id AND u.page_no = p.page_no) AS unreadable
      FROM pages p JOIN documents d ON d.workspace_id = p.workspace_id AND d.id = p.document_id
      JOIN notices n ON n.workspace_id = d.workspace_id AND n.external_id = d.notice_external_id AND n.version = d.notice_version
      WHERE p.workspace_id = ? AND p.document_id = ? AND p.page_no = ?`, s.ws, c.req.param("id"), Number(c.req.param("n")));
@@ -207,8 +227,8 @@ app.get("/api/usage", async (c) => {
   const jobs = await s.db.all("SELECT id, kind, status, mode, error, created_at, updated_at FROM jobs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50", s.ws);
   // Ledger rows carry the workspace as a run ID prefix; recorded runs never reach the ledger.
   const calls = await s.db.first("SELECT COUNT(*) AS runs, COALESCE(SUM(settled_nano), 0) AS settled_nano, COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens FROM ledger WHERE run_id LIKE ? || ':%'", s.ws);
-  const budget = s.role === "owner" ? await s.db.first("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1") : null;
-  return c.json({ analysis_mode: mode(c), key_configured: !!c.env.ANTHROPIC_API_KEY, jobs, calls, budget, budget_visible: s.role === "owner" });
+  // A workspace sees its own runs and whether live analysis is available to it. Product-wide budget figures are operator only: GET /api/admin/ledger.
+  return c.json({ analysis_mode: mode(c), live_available: mode(c) === "live", jobs, calls });
 });
 
 /* ---------- reviewer mutations: role check, optimistic concurrency, audit ---------- */
