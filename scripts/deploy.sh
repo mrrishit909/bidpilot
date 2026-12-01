@@ -53,6 +53,7 @@ if $W secret list 2>/dev/null | grep -q '"SESSION_SECRET"'; then
 else
   # Generated and piped straight to wrangler: the value never reaches the terminal, a file or the shell history.
   node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))' | $W secret put SESSION_SECRET >/dev/null
+  sleep 30 # a new secret is a new version: let it reach every edge before the route checks
   echo "    SESSION_SECRET set (value not shown)"
 fi
 

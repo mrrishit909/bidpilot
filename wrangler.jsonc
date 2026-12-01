@@ -9,7 +9,7 @@
   "d1_databases": [
     // database_id is a placeholder: local mode ignores it. Replace it with the
     // real ID from `wrangler d1 create bidpilot` before any deploy.
-    { "binding": "DB", "database_name": "bidpilot", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "bidpilot", "database_id": "716f3abc-0907-4db3-a7a3-bb80974b19c6", "migrations_dir": "migrations" }
   ]
   // Secrets (never in this file): SESSION_SECRET, ANTHROPIC_API_KEY.
   // Local: .dev.vars. Deployed: `wrangler secret put <NAME>`. See .env.example.
