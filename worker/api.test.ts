@@ -214,7 +214,7 @@ describe("analysis job", () => {
     const first = await analyze(w, s.cookie, "job-1");
     expect(first.status).toBe(202);
     expect(first.json.job).toMatchObject({ id: key("job-1"), status: "reviewable", mode: "recorded" });
-    expect(JSON.parse(first.json.job.result)).toMatchObject({ inserted: 6, unverified: 1, carried: 0, model: "recorded-fixture", prompt_version: "extract-v1" });
+    expect(JSON.parse(first.json.job.result)).toMatchObject({ inserted: 6, unverified: 1, carried: 0, model: "recorded-fixture", prompt_version: "extract-v2" });
     const again = await analyze(w, s.cookie, "job-1");
     expect(again.json).toMatchObject({ reused: true, job: { id: key("job-1") } });
     expect(w.raw.prepare("SELECT COUNT(*) AS n FROM jobs WHERE workspace_id = ?").get(s.ws)).toEqual({ n: 1 });

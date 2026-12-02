@@ -5,8 +5,10 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
-import { pricesStale } from "./meter";
-import { RECORDED_LABEL, buildSnapshot, findRequirement, getJob, listRequirements, recordedFor, runJob, seedDemo, snapshotCsv, wipeWorkspace, type Snapshot, type Sql } from "./domain";
+import { EXTRACT_SYSTEM, Extraction, PROMPT_VERSION, checkExtraction, extractUser } from "./analyze";
+import { MATCH_PROMPT_VERSION, MATCH_SYSTEM, Matching, candidatesFor, judgeAssessment, matchUser, type Todo } from "./match";
+import { PaidCallRefused, meteredClaude, pricesStale } from "./meter";
+import { EXTRACT_MAX_TOKENS, MATCH_MAX_TOKENS, dueAsWritten, failureCode, RECORDED_LABEL, buildSnapshot, findRequirement, getJob, listRequirements, recordedFor, runJob, seedDemo, snapshotCsv, wipeWorkspace, type Snapshot, type Sql } from "./domain";
 
 type Env = { ADMIN_TOKEN?: string; DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
 type Who = Session & { name: string; db: Sql };
@@ -28,7 +30,7 @@ const INDEXABLE = /^\/(|pricing)$/;  // marketing routes only
 const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY",
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" };
 
-const fail = (c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 429 | 500 | 503, code: string, message: string, extra: object = {}) =>
+const fail = (c: C, status: 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 429 | 500 | 502 | 503, code: string, message: string, extra: object = {}) =>
   c.json({ error: { code, message, ...extra } }, status);
 const now = () => new Date().toISOString();
 const canEdit = (s: Who) => s.role === "owner" || s.role === "reviewer";
@@ -52,8 +54,9 @@ const app = new Hono<App>();
 
 app.onError((e, c) => { console.error(e instanceof Error ? e.message : "error"); return fail(c, 500, "server_error", "Something went wrong on the server. Nothing was changed."); });
 const limit = (maxSize: number, message: string) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: "too_large", message } }, 413) });
-const limits = { small: limit(MAX_BODY, "The request body is larger than 16 KB."), pdf: limit(MAX_PDF, "The file is larger than 2 MB."), pages: limit(MAX_PAGES_BODY, "The extracted text is larger than 3 MB.") };
-app.use("/api/*", (c, next) => (c.req.method === "POST" && c.req.path === "/api/documents" ? limits.pdf : c.req.method === "PUT" && /^\/api\/documents\/[^/]+\/pages$/.test(c.req.path) ? limits.pages : limits.small)(c, next));
+const MAX_EVAL_BODY = 64 * 1024;    // the largest development case is about 16.3 KB as a request, just under the 16 KB default with no room to spare
+const limits = { evalCase: limit(MAX_EVAL_BODY, "The request body is larger than 64 KB."), small: limit(MAX_BODY, "The request body is larger than 16 KB."), pdf: limit(MAX_PDF, "The file is larger than 2 MB."), pages: limit(MAX_PAGES_BODY, "The extracted text is larger than 3 MB.") };
+app.use("/api/*", (c, next) => (c.req.method === "POST" && c.req.path === "/api/admin/eval" ? limits.evalCase : c.req.method === "POST" && c.req.path === "/api/documents" ? limits.pdf : c.req.method === "PUT" && /^\/api\/documents\/[^/]+\/pages$/.test(c.req.path) ? limits.pages : limits.small)(c, next));
 
 // Fixed-window counter in D1. Returns false once the key has been used more than max times in the window.
 async function allow(db: Sql, key: string, max: number, windowSec: number): Promise<boolean> {
@@ -149,10 +152,17 @@ app.get("/api/shared/:token", async (c) => {
 /* ---------- operator only: the product-wide spend ledger ---------- */
 
 // Not part of any workspace and never linked from the app. Disabled (404) unless ADMIN_TOKEN is set as a secret.
-app.get("/api/admin/ledger", async (c) => {
+// Both operator routes: absent (404) unless ADMIN_TOKEN is set, and 401 without the right header.
+async function notOperator(c: C): Promise<Response | null> {
   if (!c.env.ADMIN_TOKEN) return fail(c, 404, "not_found", "No such endpoint.");
   // Compare digests so the comparison does not depend on where the strings differ.
   if (await sha256Hex(c.req.header("X-Admin-Token") ?? "") !== await sha256Hex(c.env.ADMIN_TOKEN)) return fail(c, 401, "bad_token", "A valid X-Admin-Token header is required.");
+  return null;
+}
+
+app.get("/api/admin/ledger", async (c) => {
+  const no = await notOperator(c);
+  if (no) return no;
   const db = d1(c.env.DB);
   return c.json({
     budget: await db.first("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1"),
@@ -160,6 +170,87 @@ app.get("/api/admin/ledger", async (c) => {
     recent: await db.all("SELECT run_id, created_at, purpose, model, prompt_version, status, reserved_nano, settled_nano, input_tokens, output_tokens, stop_reason FROM ledger ORDER BY created_at DESC LIMIT 50"),
     key_configured: !!c.env.ANTHROPIC_API_KEY,
   });
+});
+
+// Operator evaluation: one labeled case through the same two metered calls and the same checks as a live job.
+// It reads and writes no workspace data. Only the spend ledger is touched, by meteredClaude. Never linked from the app.
+const EvalEvidence = z.object({ id: z.string().min(1).max(64), kind: z.string().max(64), title: z.string().max(300), holder: z.string().max(300).nullable().optional(),
+  body: z.string().max(8000), valid_to_date: z.string().max(32).nullable().optional() });
+const EvalBody = z.object({
+  run_id: z.string().regex(/^[A-Za-z0-9_.:-]{4,100}$/),
+  model: z.string().min(1).max(64),
+  // The `extract` and `match` objects of a case file, as they are. Keys the product does not use (`user`, `prompt_version`,
+  // `sent_to_model`) are ignored: prompts are rebuilt here with the product's own builders. `gold` is never sent.
+  input: z.object({
+    extract: z.object({ pages: z.array(z.object({ document_id: z.string().min(1).max(64), page_no: z.number().int().min(1), text: z.string().max(60_000) })).min(1).max(100) }),
+    match: z.object({ response_due: z.string().max(40).nullable().optional(), response_due_tz: z.string().max(64).nullable().optional(), evidence_file: z.array(EvalEvidence).max(200),
+      requirements: z.array(z.object({ id: z.string().min(1).max(64), text: z.string().max(2000), quote: z.string().max(4000), candidates: z.array(z.object({ id: z.string() })).optional() })).max(60) }).optional(),
+    notice: z.object({ response_due_tz: z.string().max(64).nullable().optional() }).optional(),
+  }),
+});
+
+app.post("/api/admin/eval", async (c) => {
+  const no = await notOperator(c);
+  if (no) return no;
+  const b = await body(c, EvalBody);
+  if (!b.ok) return b.res;
+  const { run_id, model, input } = b.data, db = d1(c.env.DB), started = Date.now();
+  let cost = 0, step: "extract" | "match" = "extract";
+  try {
+    // Step 1: the extraction call, exactly as runJob makes it.
+    const ex = await meteredClaude(c.env, db, { runId: run_id, purpose: "eval", model, promptVersion: PROMPT_VERSION, system: EXTRACT_SYSTEM,
+      user: extractUser(input.extract.pages), schema: Extraction, maxTokens: EXTRACT_MAX_TOKENS });
+    cost += ex.costNano;
+    if (!ex.ok) return c.json({ ok: false, step, reason: ex.reason, cost_nano: cost });
+    const checked = checkExtraction(ex.data, new Map(input.extract.pages.map((p) => [`${p.document_id}|${p.page_no}`, p.text])));
+    const keys = [...checked.drafts.keys()];
+    const extraction = {
+      obligations: [...checked.drafts.values()].map((d) => ({ document_id: d.document_id, page_no: d.page_no, quote: d.quote, obligation: d.obligation, responsible_party: d.responsible_party,
+        deadline: d.deadline, classification: d.classification, conflicts_with: (d.conflicts ?? []).map((x) => ({ index: keys.indexOf(x.key), reason: x.reason })),
+        span_status: d.span_status, span_count: d.span_count ?? 0, deadline_status: d.deadline_status ?? null })),
+      unreadable_pages: checked.unreadable_pages,
+    };
+
+    // Step 2: the matching call. Candidates are picked by the product's own keyword rule from the evidence file.
+    const m = input.match;
+    let rawMatching: Matching = { assessments: [] };
+    const matching: { assessments: object[]; not_sent: string[] } = { assessments: [], not_sent: [] };
+    const candidate_mismatches: string[] = [];
+    if (m) {
+      step = "match";
+      const evidence = m.evidence_file.map((e) => ({ ...e, holder: e.holder ?? null, valid_to_date: e.valid_to_date ?? null }));
+      const todo: Todo[] = m.requirements.map((r) => ({ id: r.id, text: r.text, quote: r.quote, candidates: candidatesFor(`${r.text} ${r.quote}`, evidence) }));
+      for (const [i, r] of m.requirements.entries()) if (r.candidates && r.candidates.map((x) => x.id).join("|") !== todo[i]!.candidates.map((x) => x.id).join("|")) candidate_mismatches.push(r.id);
+      const asked = todo.filter((t) => t.candidates.length);
+      matching.not_sent = todo.filter((t) => !t.candidates.length).map((t) => t.id);
+      if (asked.length) {
+        const ma = await meteredClaude(c.env, db, { runId: `${run_id}:match`, purpose: "eval", model, promptVersion: MATCH_PROMPT_VERSION, system: MATCH_SYSTEM,
+          user: matchUser(asked, dueAsWritten(m.response_due, m.response_due_tz ?? input.notice?.response_due_tz)), schema: Matching, maxTokens: MATCH_MAX_TOKENS });
+        cost += ma.costNano;
+        if (!ma.ok) return c.json({ ok: false, step, reason: ma.reason, cost_nano: cost });
+        rawMatching = ma.data;
+        const said = new Map(ma.data.assessments.map((a) => [a.requirement_id, a]));
+        matching.assessments = asked.map((t) => {
+          const v = judgeAssessment(t, said.get(t.id), m.response_due ?? null);
+          return { requirement_id: t.id, evidence_id: v.evidence?.id ?? null, assessment: v.assessment, evidence_quote: v.evidence_quote, rationale: v.rationale,
+            origin: v.origin, quote_status: v.quote_status, rule: v.flag };
+        });
+      }
+    }
+    const tokens = async (id: string) => (await db.first<{ input_tokens: number; output_tokens: number }>("SELECT input_tokens, output_tokens FROM ledger WHERE run_id = ? AND status = 'settled'", id)) ?? { input_tokens: 0, output_tokens: 0 };
+    const latency_ms = Date.now() - started;
+    return c.json({ ok: true,
+      // One file per case for the scorer: write `output` to <outputs-dir>/<case id>.json.
+      output: { extraction, matching, usage: { extract: await tokens(run_id), match: await tokens(`${run_id}:match`) }, latency_ms },
+      raw: { extraction: ex.data, matching: rawMatching },
+      checks: { unverified: checked.unverified, deadlines_dropped: checked.deadlines_dropped, conflicts: checked.conflicts, candidate_mismatches },
+      model, prompt_version: `${PROMPT_VERSION}+${MATCH_PROMPT_VERSION}`, prompt_versions: { extract: PROMPT_VERSION, match: MATCH_PROMPT_VERSION }, cost_nano: cost, latency_ms });
+  } catch (e) {
+    // Refused before anything was sent for this step: no key, stale prices, unknown model, prompt too large, cap, kill switch, or a run ID already used.
+    if (e instanceof PaidCallRefused) return fail(c, 402, e.reason, `The paid call was refused: ${e.reason}.`, { step, cost_nano: cost });
+    // The provider failed or timed out. The ledger row is left as meteredClaude recorded it (released or unknown).
+    return fail(c, 502, failureCode(e), "The provider call did not complete.", { step, cost_nano: cost });
+  }
 });
 
 /* ---------- session gate ---------- */

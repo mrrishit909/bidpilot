@@ -84,40 +84,50 @@ export async function matchInputs(db: Sql, ws: string, noticeId: string, version
 
 export type MatchCounts = { proposed: number; supports: number; downgraded: number; expired: number; undated: number; no_candidates: number };
 
+export type Verdict = { evidence: Ev | null; assessment: string; rationale: string; evidence_quote: string | null; quote_status: string | null; origin: "model" | "rule";
+  flag: "no_candidates" | "downgraded" | "expired" | "undated" | null };
+
+// Everything code decides about one model assessment before anything is stored. Pure: no database, no workspace.
+// Used by applyMatches (the live and recorded job) and by POST /api/admin/eval, so the two cannot drift.
+export function judgeAssessment(t: Todo, a: Matching["assessments"][number] | undefined, responseDue: string | null): Verdict {
+  const ev = a?.evidence_id ? t.candidates.find((e) => e.id === a.evidence_id) ?? null : null;   // an ID outside the candidates is not accepted
+  let assessment: string = a?.assessment ?? "gap", origin: Verdict["origin"] = "model", quote: string | null = null, quoteStatus: string | null = null, flag: Verdict["flag"] = null;
+  let rationale = a?.rationale ?? "The analysis returned no assessment for this requirement.";
+  if (!t.candidates.length) { flag = "no_candidates"; assessment = "gap"; origin = "rule"; rationale = "No evidence item shares terms with this requirement."; }
+  else if (!ev) { assessment = "gap"; if (!a) origin = "rule"; }
+  else {
+    quote = a!.evidence_quote;
+    const span = verifyEvidenceQuote(ev, quote);
+    quoteStatus = span.status;
+    // A claim of support must rest on text that is really in the item.
+    if (!span.ok && (assessment === "supports" || assessment === "partial")) {
+      flag = "downgraded"; assessment = "gap"; origin = "rule";
+      rationale = `The quoted evidence text was not found in "${ev.title}", so this is not counted as support. Drafted note: ${rationale}`;
+    }
+    // Deterministic rule: it overrides whatever the model said.
+    if (expiredBeforeDue(ev.valid_to_date, responseDue) && (assessment === "supports" || assessment === "partial")) {
+      flag = "expired"; assessment = "does_not_support"; origin = "rule";
+      rationale = `Rule: "${ev.title}" expires ${ev.valid_to_date}, before the offer is due. Drafted note: ${rationale}`;
+    }
+    // A certificate, clearance or insurance item with no validity date is never full support, whatever the model said.
+    if (EXPIRING_KINDS.has(ev.kind) && !ev.valid_to_date && assessment === "supports") {
+      flag = "undated"; assessment = "partial"; origin = "rule";
+      rationale = `Rule: validity date missing for "${ev.title}", so it is counted as partial support at most. Drafted note: ${rationale}`;
+    }
+  }
+  return { evidence: ev, assessment, rationale, evidence_quote: ev ? quote : null, quote_status: ev ? quoteStatus : null, origin, flag };
+}
+
 // Writes proposals. A requirement the model skipped, or one with no candidates, is recorded as a gap by rule.
 export async function applyMatches(db: Sql, m: { ws: string; runId: string; responseDue: string | null }, out: Matching, todo: Todo[]): Promise<MatchCounts> {
   const counts: MatchCounts = { proposed: 0, supports: 0, downgraded: 0, expired: 0, undated: 0, no_candidates: 0 };
   const said = new Map(out.assessments.map((a) => [a.requirement_id, a]));
   for (const t of todo) {
-    const a = said.get(t.id);
-    const ev = a?.evidence_id ? t.candidates.find((e) => e.id === a.evidence_id) ?? null : null;   // an ID outside the candidates is not accepted
-    let assessment: string = a?.assessment ?? "gap", origin = "model", quote: string | null = null, quoteStatus: string | null = null;
-    let rationale = a?.rationale ?? "The analysis returned no assessment for this requirement.";
-    if (!t.candidates.length) { counts.no_candidates++; assessment = "gap"; origin = "rule"; rationale = "No evidence item shares terms with this requirement."; }
-    else if (!ev) { assessment = "gap"; if (!a) origin = "rule"; }
-    else {
-      quote = a!.evidence_quote;
-      const span = verifyEvidenceQuote(ev, quote);
-      quoteStatus = span.status;
-      // A claim of support must rest on text that is really in the item.
-      if (!span.ok && (assessment === "supports" || assessment === "partial")) {
-        counts.downgraded++; assessment = "gap"; origin = "rule";
-        rationale = `The quoted evidence text was not found in "${ev.title}", so this is not counted as support. Drafted note: ${rationale}`;
-      }
-      // Deterministic rule: it overrides whatever the model said.
-      if (expiredBeforeDue(ev.valid_to_date, m.responseDue) && (assessment === "supports" || assessment === "partial")) {
-        counts.expired++; assessment = "does_not_support"; origin = "rule";
-        rationale = `Rule: "${ev.title}" expires ${ev.valid_to_date}, before the offer is due. Drafted note: ${rationale}`;
-      }
-      // A certificate, clearance or insurance item with no validity date is never full support, whatever the model said.
-      if (EXPIRING_KINDS.has(ev.kind) && !ev.valid_to_date && assessment === "supports") {
-        counts.undated++; assessment = "partial"; origin = "rule";
-        rationale = `Rule: validity date missing for "${ev.title}", so it is counted as partial support at most. Drafted note: ${rationale}`;
-      }
-    }
+    const { evidence: ev, assessment, rationale, evidence_quote: quote, quote_status: quoteStatus, origin, flag } = judgeAssessment(t, said.get(t.id), m.responseDue);
+    if (flag) counts[flag]++;
     if (assessment === "supports") counts.supports++;
     const old = await db.first<{ evidence_id: string | null }>("SELECT evidence_id FROM matches WHERE workspace_id = ? AND requirement_id = ? ORDER BY rowid LIMIT 1", m.ws, t.id);
-    const vals = [ev?.id ?? null, assessment, rationale, ev ? quote : null, ev ? quoteStatus : null, origin, m.runId];
+    const vals = [ev?.id ?? null, assessment, rationale, quote, quoteStatus, origin, m.runId];
     // review_status is never written here: a new row takes the column default 'proposed', an existing one keeps what it has.
     if (old) await db.run(
       `UPDATE matches SET evidence_id = ?, assessment = ?, rationale = ?, evidence_quote = ?, evidence_quote_status = ?, origin = ?, run_id = ?, version = version + 1
