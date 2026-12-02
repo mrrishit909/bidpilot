@@ -1,9 +1,9 @@
 {
   "label": "Recorded example, not a live analysis",
-  "provenance": "Written by hand on 2026-11-29 in the shape of extract-v1 output. No model call produced this file. It is replayed through the same verification code a live result would pass through.",
+  "provenance": "Written by hand on 2026-11-29 in the shape of extract-v3 output. No model call produced this file. It is replayed through the same verification code a live result would pass through.",
   "notice_external_id": "NRTA-SYN-26-0042",
   "notice_version": 2,
-  "prompt_version": "extract-v1",
+  "prompt_version": "extract-v3",
   "model": "recorded-fixture",
   "notes": [
     "The fourth obligation quotes text that is not on the page, so the span check must store it as not verified.",
@@ -68,7 +68,7 @@
         "classification": "mandatory",
         "conflicts_with": [
           {
-            "index": 2,
+            "quote": "Offerors should confirm site visit attendance by email to the Contracting Officer no later than November 30, 2026.",
             "reason": "Answer 3 says the supplier portal by December 1; answer 4 says email by November 30."
           }
         ]

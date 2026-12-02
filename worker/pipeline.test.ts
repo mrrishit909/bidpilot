@@ -1,9 +1,9 @@
 // Evaluator findings on extraction and matching: prompt escaping, deadline verification, conflicts, repeated quotes,
 // near-identical wording, the due date in the matching prompt, undated certificates, evidence quotes with "&".
 import { describe, expect, it } from "vitest";
-import { Extraction, applyExtraction, deadlineOnPage, extractUser } from "./analyze";
+import { Extraction, applyExtraction, checkDeadline, deadlineOnPage, extractUser, isDeadline, overlap, pairScore } from "./analyze";
 import { d1 } from "./lib";
-import { applyMatches, matchInputs, matchUser, verifyEvidenceQuote, type Ev } from "./match";
+import { MATCH_SYSTEM, applyMatches, judgeAssessment, matchInputs, matchUser, onDueDate, saysLapsed, verifyEvidenceQuote, type Ev } from "./match";
 import { escapePrompt, verifySpan } from "./spans";
 import { world } from "./testkit";
 
@@ -72,20 +72,80 @@ describe("deadline verification", () => {
 });
 
 describe("conflicts", () => {
-  it("records a flagged conflict on both rows and ignores flags that do not hold up", async () => {
+  const PORTAL = "Offers shall be submitted through the supplier portal.", HAND = "Offers shall be delivered by hand to Room 210.", PAGES = "Resumes shall not exceed two pages.", BADGE = "Technicians shall hold a current security badge.";
+  it("links two passages named by quote and records the conflict on both rows", async () => {
     const t = setup();
-    t.page.run("d1", 1, "L.1 Offers shall be submitted through the supplier portal. L.2 Offers shall be delivered by hand to Room 210. L.3 Resumes shall not exceed two pages.");
+    t.page.run("d1", 1, `L.1 ${PORTAL} L.2 ${HAND} L.3 ${PAGES} C.4 ${BADGE}`);
     const r = await t.run(1, [
-      ob("d1", "Offers shall be submitted through the supplier portal.", { conflicts_with: [{ index: 1, reason: "  Portal in L.1,\n hand delivery in L.2. " }] }),
-      ob("d1", "Offers shall be delivered by hand to Room 210."),
-      ob("d1", "Resumes shall not exceed two pages.", { conflicts_with: [{ index: 2, reason: "itself" }, { index: 9, reason: "no such obligation" }, { index: 3, reason: "target not verified" }, { index: 0, reason: " " }] }),
-      ob("d1", "Resumes shall not exceed five pages."), // not on the page
-    ]);
+      ob("d1", PORTAL, { conflicts_with: [{ quote: HAND, reason: "  Portal in L.1,\n hand delivery in L.2. " }] }),
+      ob("d1", HAND), ob("d1", PAGES), ob("d1", BADGE)]);
     expect(r.conflicts).toBe(1);
     const [a, b, c] = t.rows(1);
     expect(JSON.parse(a!.conflicts!)).toEqual([{ id: b!.id, reason: "Portal in L.1, hand delivery in L.2." }]);
     expect(JSON.parse(b!.conflicts!)).toEqual([{ id: a!.id, reason: "Portal in L.1, hand delivery in L.2." }]);
     expect(c!.conflicts).toBeNull();
+  });
+
+  it("drops a link that does not hold up: unrelated passages, itself, no such passage, an unverified passage, no reason", async () => {
+    const t = setup();
+    t.page.run("d1", 1, `L.1 ${PORTAL} L.2 ${HAND} L.3 ${PAGES} C.4 ${BADGE}`);
+    const r = await t.run(1, [
+      ob("d1", PORTAL, { conflicts_with: [{ quote: BADGE, reason: "The portal clause and the badge clause disagree." }] }),   // real rows, different duties
+      ob("d1", HAND, { conflicts_with: [{ quote: HAND, reason: "itself" }, { quote: "Offers shall be mailed to the Clerk.", reason: "not in this answer" }, { quote: PORTAL, reason: " " }] }),
+      ob("d1", PAGES, { conflicts_with: [{ quote: "Resumes shall not exceed five pages.", reason: "the other passage is not on the page" }] }),
+      ob("d1", BADGE), ob("d1", "Resumes shall not exceed five pages.")]);
+    expect(r.conflicts).toBe(0);
+    expect(t.rows(1).every((x) => x.conflicts == null)).toBe(true);
+  });
+
+  it("a position in the list is no longer accepted as a link", () => {
+    expect(Extraction.safeParse({ obligations: [ob("d1", PORTAL, { conflicts_with: [{ index: 1, reason: "by position" }] }), ob("d1", HAND)], unreadable_pages: [] }).success).toBe(false);
+  });
+});
+
+describe("what counts as a deadline", () => {
+  it("a calendar date or a counted period is a deadline; when, where or how long a duty applies is not", () => {
+    for (const yes of ["4:00 PM Eastern Time on December 18, 2026", "no later than December 4, 2026", "18 December 2026", "12/18/2026", "within ten (10) business days after notice of award",
+      "within 45 calendar days of the notice to proceed", "by the fifth business day of each month", "no later than 120 days before the end of the period of performance", "within one (1) hour of discovery"])
+      expect(isDeadline(yes), yes).toBe(true);
+    for (const no of ["with its proposal", "during installation", "before starting work", "at the time of bid", "on the date of award", "for the term of the agreement",
+      "Monday through Friday, 8:00 AM to 4:30 PM", "within the past three (3) years", "before any remote session", "on the date the offer is submitted"])
+      expect(isDeadline(no), no).toBe(false);
+  });
+
+  it("a phrase that is on the page but is not a deadline is dropped and says why; a joined deadline keeps its first real part", async () => {
+    const t = setup();
+    t.page.run("d1", 1, "L.1 The Offeror shall submit a signed cover letter with its proposal. L.2 The Contractor shall begin work within ten (10) business days after notice of award and complete it within forty-five (45) calendar days. L.3 Technicians shall be on site Monday through Friday, 8:00 AM to 4:30 PM.");
+    const r = await t.run(1, [
+      ob("d1", "The Offeror shall submit a signed cover letter with its proposal.", { deadline: "with its proposal" }),
+      ob("d1", "The Contractor shall begin work within ten (10) business days after notice of award and complete it within forty-five (45) calendar days.", { deadline: "within ten (10) business days after notice of award; complete within forty-five (45) calendar days" }),
+      ob("d1", "Technicians shall be on site Monday through Friday, 8:00 AM to 4:30 PM.", { deadline: "Monday through Friday, 8:00 AM to 4:30 PM" })]);
+    expect(t.rows(1).map((x) => [x.deadline, x.deadline_status])).toEqual([[null, "not_a_deadline"], ["within ten (10) business days after notice of award", "verified"], [null, "not_a_deadline"]]);
+    expect(r.deadlines_dropped).toBe(2);
+    expect(checkDeadline("June 10, 2027", "Offers are due June 3, 2027.", undefined)).toEqual({ deadline: null, status: "not_found" });
+  });
+});
+
+describe("pairing versions quoted to different lengths", () => {
+  const D1 = "Offers are due no later than 2:00 PM Central Time on December 11, 2026.", D2 = "Offers are due no later than 4:00 PM Central Time on December 18, 2026.", LATE = "Late offers will not be opened.";
+  it("a moved due date quoted with one more sentence is still a change to the earlier row, not a new row and a deletion", async () => {
+    const t = setup();
+    t.page.run("d1", 1, `L.3 ${D1} ${LATE}`); t.page.run("d2", 1, `L.3 ${D2} ${LATE}`);
+    await t.run(1, [ob("d1", D1)]);
+    const r = await t.run(2, [ob("d2", `${D2} ${LATE}`)]);
+    expect(r).toMatchObject({ changed: 1, deleted: 0 });
+    expect(overlap(`${D2} ${LATE}`, D1)).toBeLessThan(0.6);       // the whole quotes alone would not have paired
+    expect(pairScore(`${D2} ${LATE}`, D1)).toBeGreaterThan(0.6);  // their matching sentences do
+    expect(t.rows(2)).toMatchObject([{ change: "changed", supersedes_id: t.rows(1)[0]!.id }]);
+  });
+
+  it("the same clause quoted with one more unchanged sentence is not a change, and text that stood before is not new", async () => {
+    const t = setup();
+    t.page.run("d1", 1, `L.3 ${D1} ${LATE} L.9 Offers shall remain valid for ninety days.`); t.page.run("d2", 1, `L.3 ${D1} ${LATE} L.9 Offers shall remain valid for ninety days.`);
+    await t.run(1, [ob("d1", D1)]);
+    const r = await t.run(2, [ob("d2", `${D1} ${LATE}`), ob("d2", "Offers shall remain valid for ninety days.")]);
+    expect(r).toMatchObject({ changed: 0, deleted: 0 });
+    expect(t.rows(2).map((x) => [x.change, x.supersedes_id])).toEqual([["unchanged", t.rows(1)[0]!.id], ["unchanged", null]]);
   });
 });
 
@@ -134,6 +194,31 @@ describe("matching", () => {
     expect(prompt).toContain('<requirement id="R&quot;1">');
     expect(prompt).toContain("Marlow, Okafor &amp; Vandersloot policy");
     expect(prompt).toContain('valid_to="not stated"');
+  });
+
+  it("each evidence item is told as valid, expired or unknown on the due date, and the prompt says what a dated item means", () => {
+    const items = [ev({ id: "ok", kind: "certification", valid_to_date: "2027-06-30" }), ev({ id: "edge", kind: "certification", valid_to_date: "2026-12-18" }),
+      ev({ id: "old", kind: "certification", valid_to_date: "2026-12-17" }), ev({ id: "none", kind: "certification" })];
+    expect(items.map((e) => onDueDate(e, "2026-12-18T16:00 (America/Chicago)"))).toEqual(["valid", "valid", "expired", "unknown"]); // valid_to counts through the due date itself
+    expect(onDueDate(items[0]!, null)).toBe("unknown");
+    const prompt = matchUser([{ id: "R1", text: "t", quote: "q", candidates: items }], "2026-12-18T16:00 (America/Chicago)");
+    expect(prompt).toContain('valid_to="2027-06-30" on_due_date="valid"');
+    expect(prompt).toContain('valid_to="2026-12-17" on_due_date="expired"');
+    expect(prompt).toContain('valid_to="not stated" on_due_date="unknown"');
+    expect(MATCH_SYSTEM).toContain('on_due_date="valid": the item is current on the due date');
+    expect(MATCH_SYSTEM).not.toMatch(/item with no valid_to is "partial" at best/); // the old sentence a model applied to dated items
+  });
+
+  it("an item whose own text says it lapsed is never support of any degree, dated or not", () => {
+    for (const yes of ["The certification lapsed on 2 August 2025 and the exam has not been booked.", "Policy expired 30 June 2026.", "Not renewed.", "Clearance revoked in March.", "The licence is no longer valid."])
+      expect(saysLapsed(yes), yes).toBe(true);
+    for (const no of ["The certificate has not expired.", "Valid through 2027 and never suspended.", "Certificate copy on file."]) expect(saysLapsed(no), no).toBe(false);
+    const lapsed = ev({ id: "e1", kind: "certification", title: "Network certification", body: "Network certification held by a staff engineer. The certification lapsed on 2 August 2025." });
+    const todo = { id: "R1", text: "Engineer with a current network certification", quote: "q", candidates: [lapsed] };
+    for (const said of ["supports", "partial"] as const) expect(judgeAssessment(todo, { requirement_id: "R1", evidence_id: "e1", assessment: said, evidence_quote: "Network certification held by a staff engineer.", rationale: "Held." }, "2026-12-30T17:00"))
+      .toMatchObject({ assessment: "does_not_support", origin: "rule", flag: "lapsed" });
+    // A record that merely mentions a lapse is left to the reviewer: the rule is for credentials that lapse.
+    expect(judgeAssessment({ ...todo, candidates: [{ ...lapsed, kind: "record" }] }, { requirement_id: "R1", evidence_id: "e1", assessment: "partial", evidence_quote: "Network certification held by a staff engineer.", rationale: "Held." }, null).assessment).toBe("partial");
   });
 
   it("an evidence quote is checked against what the model was shown: body, title, holder, with entities undone", () => {

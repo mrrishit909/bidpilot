@@ -696,7 +696,7 @@
    "quote": "Key personnel shall be employees of the prime Offeror at the time of award.",
    "obligation": "Key personnel employed by the prime at award",
    "responsible_party": "Contractor",
-   "deadline": "at the time of award",
+   "deadline": null,
    "classification": "mandatory",
    "change": "unchanged",
    "supersedes_id": null
@@ -1190,7 +1190,7 @@
    "quote": "Key personnel shall be employees of the prime Offeror at the time of proposal submission.",
    "obligation": "Key personnel employed by the prime at proposal submission",
    "responsible_party": "Contractor",
-   "deadline": "at the time of proposal submission",
+   "deadline": null,
    "classification": "mandatory",
    "change": "changed",
    "supersedes_id": "O-13"
