@@ -4,7 +4,8 @@ import { z } from "zod";
 import type { Db } from "./meter";
 import { escapePrompt, normalize, unescapePrompt, verifySpan } from "./spans";
 
-export const PROMPT_VERSION = "extract-v1";
+// v2: untrusted text is escaped in the prompt and the model may report conflicts_with. v1 is what the first evaluation corpus was written against.
+export const PROMPT_VERSION = "extract-v2";
 
 export const Extraction = z.object({
   obligations: z.array(z.object({
@@ -72,6 +73,55 @@ type Draft = { document_id: string; page_no: number; span_start: number | null; 
   responsible_party: string | null; deadline: string | null; classification: string; change: string; supersedes_id: string | null;
   span_count?: number | null; deadline_status?: string | null; conflicts?: { key: string; reason: string }[] };
 
+// Everything code decides about a model's extraction before anything is stored. Pure: no database, no workspace.
+// Used by applyExtraction (the live and recorded job) and by POST /api/admin/eval, so the two cannot drift.
+//   - every quote is verified against its page; a quote copied in escaped form is stored as plain characters
+//   - a repeated answer (same document, page and normalized quote) is kept once
+//   - an unverified obligation is downgraded to "uncertain"
+//   - a deadline that is not in the quote or on the page is dropped and flagged
+//   - conflicts are accepted only between two different, verified obligations with a reason, and recorded on both
+export function checkExtraction(ex: Extraction, pageText: Map<string, string>) {
+  const drafts = new Map<string, Draft>();
+  let unverified = 0, deadlines_dropped = 0;
+  const keyOfIndex: (string | null)[] = [];              // position in the model's list -> draft key, for conflicts_with
+  for (const o of ex.obligations) {
+    const text = pageText.get(`${o.document_id}|${o.page_no}`);
+    const span = text == null ? ({ ok: false, reason: "not_found" } as const) : verifySpan(text, o.quote);
+    const quote = span.ok ? span.quote : o.quote;        // as it matched: entities the model copied back are plain characters again
+    const key = quoteKey(o.document_id, o.page_no, quote);
+    keyOfIndex.push(key);
+    if (drafts.has(key)) continue;
+    if (!span.ok) unverified++;
+    const deadline_status = deadlineOnPage(o.deadline, quote, text);
+    if (deadline_status === "not_found") deadlines_dropped++;
+    drafts.set(key, { document_id: o.document_id, page_no: o.page_no, span_start: span.ok ? span.start : null, span_end: span.ok ? span.end : null,
+      span_count: span.ok ? span.count : null, deadline_status, conflicts: [],
+      span_status: span.ok ? "verified" : span.reason, quote, obligation: o.obligation, responsible_party: o.responsible_party,
+      // A deadline that is not on the page is not stored. The row says one was drafted and dropped.
+      deadline: deadline_status === "verified" ? unescapePrompt(o.deadline!) : null,
+      // An obligation whose quote cannot be found on the page is never presented as settled.
+      classification: span.ok ? o.classification : "uncertain",
+      change: "new", supersedes_id: null });
+  }
+  // Conflicts the model flagged, checked in code: the index must name another obligation in the list, both quotes must be
+  // verified, and the reason must be one short line. The flag is recorded on both rows. Nothing is resolved here.
+  let conflicts = 0;
+  ex.obligations.forEach((o, i) => {
+    for (const c of o.conflicts_with ?? []) {
+      const mine = keyOfIndex[i], theirs = keyOfIndex[c.index], reason = c.reason.replace(/\s+/g, " ").trim().slice(0, 200);
+      if (!mine || !theirs || mine === theirs || !reason) continue;
+      const a = drafts.get(mine)!, b = drafts.get(theirs)!;
+      if (a.span_status !== "verified" || b.span_status !== "verified") continue;
+      if (!a.conflicts!.some((x) => x.key === theirs)) { a.conflicts!.push({ key: theirs, reason }); conflicts++; }
+      if (!b.conflicts!.some((x) => x.key === mine)) b.conflicts!.push({ key: mine, reason });
+    }
+  });
+  // Pages the model called unreadable count only if they are pages it was given.
+  const unreadable_pages = ex.unreadable_pages.filter((u, n, all) => pageText.has(`${u.document_id}|${u.page_no}`)
+    && all.findIndex((x) => x.document_id === u.document_id && x.page_no === u.page_no) === n);
+  return { drafts, unverified, deadlines_dropped, conflicts, unreadable_pages };
+}
+
 export async function applyExtraction(
   db: Db & { all<T>(sql: string, ...p: unknown[]): Promise<T[]> },
   m: Meta, ex: Extraction, mkId: () => string,
@@ -99,47 +149,18 @@ export async function applyExtraction(
      FROM requirements WHERE workspace_id = ? AND notice_external_id = ? AND notice_version = ? AND change != 'deleted'`, m.ws, m.noticeId, baseVersion);
   const baseByQuote = new Map(base.map((r) => [sameKey(r.quote), r]));
 
-  // 1. Verify every quote and pair it with an identical baseline quote where there is one.
-  const drafts = new Map<string, Draft>();
+  // 1. Validate what the model returned (shared with the operator's evaluation route), then pair each row with an
+  //    identical baseline quote where there is one.
+  const checked = checkExtraction(ex, pageText);
+  const { drafts, unverified, deadlines_dropped, conflicts } = checked;
   const usedBase = new Set<string>();
-  let unverified = 0, deadlines_dropped = 0;
-  const keyOfIndex: (string | null)[] = [];              // position in the model's list -> draft key, for conflicts_with
-  for (const o of ex.obligations) {
-    const text = pageText.get(`${o.document_id}|${o.page_no}`);
-    const span = text == null ? ({ ok: false, reason: "not_found" } as const) : verifySpan(text, o.quote);
-    const quote = span.ok ? span.quote : o.quote;        // as it matched: entities the model copied back are plain characters again
-    const key = quoteKey(o.document_id, o.page_no, quote);
-    keyOfIndex.push(key);
-    if (drafts.has(key)) continue;
-    if (!span.ok) unverified++;
-    const same = baseByQuote.get(sameKey(quote));
+  for (const d of drafts.values()) {
+    const same = baseByQuote.get(sameKey(d.quote));
     if (same) usedBase.add(same.id);
-    const deadline_status = deadlineOnPage(o.deadline, quote, text);
-    if (deadline_status === "not_found") deadlines_dropped++;
-    drafts.set(key, { document_id: o.document_id, page_no: o.page_no, span_start: span.ok ? span.start : null, span_end: span.ok ? span.end : null,
-      span_count: span.ok ? span.count : null, deadline_status, conflicts: [],
-      span_status: span.ok ? "verified" : span.reason, quote, obligation: o.obligation, responsible_party: o.responsible_party,
-      // A deadline that is not on the page is not stored. The row says one was drafted and dropped.
-      deadline: deadline_status === "verified" ? unescapePrompt(o.deadline!) : null,
-      // An obligation whose quote cannot be found on the page is never presented as settled.
-      classification: span.ok ? o.classification : "uncertain",
-      change: baseVersion == null || same ? "unchanged" : "new", supersedes_id: same?.id ?? null });
+    d.change = baseVersion == null || same ? "unchanged" : "new";
+    d.supersedes_id = same?.id ?? null;
   }
   const inserted = drafts.size;
-
-  // 1b. Conflicts the model flagged, checked in code: the index must name another obligation in the list, both quotes must be
-  //     verified, and the reason must be one short line. The flag is recorded on both rows. Nothing is resolved here.
-  let conflicts = 0;
-  ex.obligations.forEach((o, i) => {
-    for (const c of o.conflicts_with ?? []) {
-      const mine = keyOfIndex[i], theirs = keyOfIndex[c.index], reason = c.reason.replace(/\s+/g, " ").trim().slice(0, 200);
-      if (!mine || !theirs || mine === theirs || !reason) continue;
-      const a = drafts.get(mine)!, b = drafts.get(theirs)!;
-      if (a.span_status !== "verified" || b.span_status !== "verified") continue;
-      if (!a.conflicts!.some((x) => x.key === theirs)) { a.conflicts!.push({ key: theirs, reason }); conflicts++; }
-      if (!b.conflicts!.some((x) => x.key === mine)) b.conflicts!.push({ key: mine, reason });
-    }
-  });
 
   // 2. Reworded obligations: best overlap first, each side used once. Only verified quotes can claim to supersede something.
   const pairs: { d: Draft; b: Base; score: number }[] = [];

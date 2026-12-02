@@ -1,6 +1,6 @@
 # BidPilot case study (draft)
 
-Live URL: **pending deploy**. Cost of the first live run: **pending live run**. Repository: github.com/mrrishit909/bidpilot.
+Live URL: https://bidpilot.mrrishit909.workers.dev. Cost of the first live run: **pending live run**. Repository: github.com/mrrishit909/bidpilot.
 
 ## The buyer's decision
 

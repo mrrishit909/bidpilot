@@ -111,6 +111,12 @@ In a snapshot a row is `approved_fact`, `open_gap`, `not_assessed`, `ignored` or
 
 Read-only. It is the only place the product-wide spend ledger is exposed. It is not linked from the app.
 
+| Method and path | Auth | Body | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/admin/eval` | Same header as the ledger route; 404 when `ADMIN_TOKEN` is unset | `{ run_id, model, input: { extract: { pages[] }, match?: { response_due, evidence_file[], requirements[] }, notice?: { response_due_tz } } }`, at most 64 KB. `extract` and `match` are the objects of an evaluation case as they are; other keys in them are ignored | `200 { ok: true, output, raw, checks, model, prompt_version, prompt_versions, cost_nano, latency_ms }`. A model-side failure is `200 { ok: false, step, reason, cost_nano }` | `400`, `401`, `402 { error: { code } }` when the paid call is refused (`no_key`, `stale_prices`, `unknown_model`, `prompt_too_large`, `cap_reached`, `kill_switch`, `ledger_unavailable`, `duplicate_run`), `413`, `502` when the provider call does not complete |
+
+It runs one labeled case through the same two metered calls a live job makes (same system prompts, builders, schemas and output allowances) with purpose `eval`, ledger run IDs `run_id` and `run_id:match`, and then the same checks (`checkExtraction`, `judgeAssessment`). `output` is `{ extraction, matching, usage, latency_ms }` after those checks; `raw` is what the model returned. It reads and writes no workspace data; only the ledger changes. A repeated `run_id` is refused, so a retry cannot spend twice.
+
 ## Pilot sign-in
 
 | Method and path | Auth | Body | Success | Errors | Audit |

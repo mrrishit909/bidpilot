@@ -14,6 +14,10 @@ export type Sql = ReturnType<typeof d1>;
 export const RECORDED_LABEL = recorded.label;
 export const DEFAULT_MODEL = "claude-haiku-5-5";
 const LIVE_TIMEOUT_MS = 90_000;
+// Output allowances of the two calls. The evaluation route uses the same numbers.
+export const EXTRACT_MAX_TOKENS = 8000, MATCH_MAX_TOKENS = 6000;
+// The response date as the notice states it, for the matching prompt.
+export const dueAsWritten = (due: string | null | undefined, tz: string | null | undefined) => (due ? `${due}${tz ? ` (${tz})` : ""}` : null);
 
 // Every table that holds workspace rows, in an order that is safe to delete in.
 const WS_TABLES = ["unreadable_pages", "audit_events", "exports", "jobs", "matches", "evidence_items", "requirements", "file_chunks", "pages", "documents", "refresh_state", "notices", "company_profile", "members"];
@@ -249,7 +253,7 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
            AND NOT EXISTS (SELECT 1 FROM unreadable_pages u WHERE u.workspace_id = p.workspace_id AND u.document_id = p.document_id AND u.page_no = p.page_no)
          ORDER BY p.document_id, p.page_no`, ws, input.notice_id, input.version);
       if (!pages.length) throw new JobFailure("no_pages");
-      ex = await metered({ runId, purpose: "extract", promptVersion: PROMPT_VERSION, system: EXTRACT_SYSTEM, user: extractUser(pages), schema: Extraction, maxTokens: 8000 });
+      ex = await metered({ runId, purpose: "extract", promptVersion: PROMPT_VERSION, system: EXTRACT_SYSTEM, user: extractUser(pages), schema: Extraction, maxTokens: EXTRACT_MAX_TOKENS });
     }
     // Cancelled while the work was in flight: the draft is not applied.
     if ((await getJob(db, ws, id))?.status !== "running") return;
@@ -270,7 +274,7 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
         return t ? [{ requirement_id: t.id, evidence_id: a.evidence_id, assessment: a.assessment, evidence_quote: a.evidence_quote, rationale: a.rationale }] : [];
       }) });
       else if (asked.length) out = await metered({ runId: `${runId}:match`, purpose: "match", promptVersion: MATCH_PROMPT_VERSION, system: MATCH_SYSTEM,
-        user: matchUser(asked, due?.response_due ? `${due.response_due}${due.response_due_tz ? ` (${due.response_due_tz})` : ""}` : null), schema: Matching, maxTokens: 6000 });
+        user: matchUser(asked, dueAsWritten(due?.response_due, due?.response_due_tz)), schema: Matching, maxTokens: MATCH_MAX_TOKENS });
       if ((await getJob(db, ws, id))?.status !== "running") return;
       matching = await applyMatches(db, { ws, runId: `${runId}:match`, responseDue: due?.response_due ?? null }, out, todo);
     } catch (e) { matching_error = failureCode(e); }
@@ -282,6 +286,6 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
   }
 }
 // Only a short code is stored: provider messages can carry document text.
-const failureCode = (e: unknown) => e instanceof JobFailure ? e.code : e instanceof PaidCallRefused ? e.reason : e instanceof z.ZodError ? "malformed"
+export const failureCode = (e: unknown) => e instanceof JobFailure ? e.code : e instanceof PaidCallRefused ? e.reason : e instanceof z.ZodError ? "malformed"
   : e instanceof Error && /timeout/i.test(e.name + e.message) ? "timeout" : "provider_error";
 class JobFailure extends Error { constructor(public code: string) { super(code); } }
