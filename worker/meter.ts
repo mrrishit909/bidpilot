@@ -1,5 +1,10 @@
 // The only module allowed to call the Anthropic SDK. Every paid call is
 // reserved against the ledger first and settled from response usage after.
+// This file is the reference the other four products copy. Change since bidpilot@2ff7bc9 (the copy they started from):
+//   The request goes out with messages.create and the answer is parsed here, not by the SDK's parse helper. That helper
+//   throws when the model's JSON misses the schema or is cut off, which lost the usage of a response that had arrived
+//   and left its reservation "unknown". Now every response that arrives is settled, and a schema miss is "malformed"
+//   with a detail that names schema paths and rule codes only.
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
@@ -78,7 +83,7 @@ export function pricesStale(now = new Date()): boolean {
 
 export type MeteredResult<T> =
   | { ok: true; data: T; runId: string; model: string; promptVersion: string; costNano: number }
-  | { ok: false; reason: "refusal" | "truncated" | "malformed"; runId: string; costNano: number };
+  | { ok: false; reason: "refusal" | "truncated" | "malformed"; detail?: string; runId: string; costNano: number };
 
 export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KEY?: string }, db: Db, a: {
   runId: string; purpose: string; model: string; promptVersion: string;
@@ -102,7 +107,7 @@ export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KE
 
   let res;
   try {
-    res = await client.messages.parse({
+    res = await client.messages.create({
       model: a.model, max_tokens: a.maxTokens, system: a.system, messages,
       output_config: { effort: "low", format: zodOutputFormat(a.schema) },
     });
@@ -124,6 +129,13 @@ export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KE
   const base = { runId: a.runId, costNano };
   if (res.stop_reason === "refusal") return { ok: false, reason: "refusal", ...base };
   if (res.stop_reason === "max_tokens") return { ok: false, reason: "truncated", ...base };
-  if (res.parsed_output == null) return { ok: false, reason: "malformed", ...base };
-  return { ok: true, data: res.parsed_output as z.infer<S>, model: a.model, promptVersion: a.promptVersion, ...base };
+  // The response has arrived and is paid for. Whatever is wrong with its content is a result, not an exception.
+  const text = res.content.find((b) => b.type === "text");
+  if (!text || text.type !== "text") return { ok: false, reason: "malformed", detail: "no_text_block", ...base };
+  let json: unknown;
+  try { json = JSON.parse(text.text); } catch { return { ok: false, reason: "malformed", detail: "not_json", ...base }; }
+  const parsed = a.schema.safeParse(json);
+  // The detail names schema paths and rule codes (for example "obligations.0.quote too_big"), never the model's text.
+  if (!parsed.success) return { ok: false, reason: "malformed", detail: `schema: ${parsed.error.issues.slice(0, 4).map((i) => `${i.path.join(".")} ${i.code}`).join("; ")}`, ...base };
+  return { ok: true, data: parsed.data as z.infer<S>, model: a.model, promptVersion: a.promptVersion, ...base };
 }

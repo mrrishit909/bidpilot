@@ -429,7 +429,8 @@ function Viewer({ r, versions, rowCurrent, busy, stat, name, onAssign, onReview,
       )}
       <dl className="facts">
         <dt>Responsible</dt><dd>{r.responsible_party === "Contractor" ? "Contractor, after award" : r.responsible_party === "Offeror" ? "Offeror, in the offer" : r.responsible_party ?? "Not stated"}</dd>
-        <dt>Deadline</dt><dd>{r.deadline ?? (r.deadline_dropped ? "Deadline not found on the page. One was drafted, but its wording is not in the passage or on this page, so it was not kept." : "No date stated")}{r.supersedes && r.supersedes.deadline && r.supersedes.deadline !== r.deadline ? <> <del>{r.supersedes.deadline}</del></> : null}</dd>
+        <dt>Deadline</dt><dd>{r.deadline ?? (r.deadline_drop_reason === "not_a_deadline" ? "No date stated. A phrase was drafted here, but it is not a calendar date or a counted period, so it was not kept as a deadline. Read the passage for when the duty applies."
+          : r.deadline_dropped ? "Deadline not found on the page. One was drafted, but its wording is not in the passage or on this page, so it was not kept." : "No date stated")}{r.supersedes && r.supersedes.deadline && r.supersedes.deadline !== r.deadline ? <> <del>{r.supersedes.deadline}</del></> : null}</dd>
         <dt>Evidence</dt><dd>{m ? <><b>{EV[r.status]}{r.status === "gap" ? `, owner ${name(m.assigned_to)}` : ""}.</b> {m.evidence_title ? `${m.evidence_title}${m.evidence_holder ? ` (${m.evidence_holder})` : ""}: ` : ""}{ASSESS[m.assessment]}. {m.rationale}
           {m.evidence_quote && <> Quoted from the item{m.evidence_quote_verified ? "" : " (NOT found in the item)"}: "{m.evidence_quote}"</>}
           {m.decided_by_rule && <> <span className="tag">Set by rule</span></>}

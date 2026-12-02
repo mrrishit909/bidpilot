@@ -3,10 +3,10 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const sdk = vi.hoisted(() => ({ parse: vi.fn(), count: vi.fn() }));
+const sdk = vi.hoisted(() => ({ create: vi.fn(), count: vi.fn() }));
 vi.mock("@anthropic-ai/sdk", () => {
   class APIError extends Error { constructor(public status?: number, m = "api error") { super(m); } }
-  class Anthropic { static APIError = APIError; messages = { countTokens: sdk.count, parse: sdk.parse }; }
+  class Anthropic { static APIError = APIError; messages = { countTokens: sdk.count, create: sdk.create }; }
   return { default: Anthropic, APIError };
 });
 
@@ -40,13 +40,14 @@ function pilot(env: Record<string, string> = {}) {
   return { ...w, login, withCase, analyze, ledger, budget };
 }
 const ob = (quote: string, obligation: string) => ({ document_id: "d1", page_no: 1, quote, obligation, responsible_party: "Offeror", deadline: null, classification: "mandatory" });
-const reply = (parsed_output: unknown, stop_reason = "end_turn") => ({ parsed_output, stop_reason, usage: { input_tokens: 400, output_tokens: 200 }, _request_id: "req_test" });
+// What messages.create returns: the model's JSON as one text block. meteredClaude parses and validates it itself.
+const reply = (answer: unknown, stop_reason = "end_turn") => ({ content: [{ type: "text", text: JSON.stringify(answer) }], stop_reason, usage: { input_tokens: 400, output_tokens: 200 }, _request_id: "req_test" });
 const EXTRACTED = { obligations: [ob(Q1, "Help Desk Manager with ITIL 4"), ob(Q2, "Security Lead with Security+")], unreadable_pages: [] };
 const MATCHED = { assessments: [
   { requirement_id: "V1-001", evidence_id: "ev-itil", assessment: "supports", evidence_quote: "ITIL 4 Foundation certificate held by the Help Desk Manager.", rationale: "Certificate on file." },
   { requirement_id: "V1-002", evidence_id: "ev-sec", assessment: "supports", evidence_quote: "CompTIA Security+ certification held by the Security Lead.", rationale: "Certificate on file." }] };
 
-beforeEach(() => { sdk.parse.mockReset(); sdk.count.mockReset(); sdk.count.mockResolvedValue({ input_tokens: 500 }); });
+beforeEach(() => { sdk.create.mockReset(); sdk.count.mockReset(); sdk.count.mockResolvedValue({ input_tokens: 500 }); });
 
 describe("pilot sign-in", () => {
   it("accepts the invite code, rejects anything else the same way, and is rate-capped", async () => {
@@ -114,7 +115,7 @@ describe("pilot upload", () => {
     const refused = await p.call("POST", `/api/notices/${up.json.notice_id}/versions/2/analyze`, cookie, { idempotency_key: "pilot-key-scan" });
     expect([refused.status, refused.json.error.code]).toEqual([422, "unreadable_document"]);
     expect((await p.call("GET", `/api/notices/${up.json.notice_id}`, cookie)).json.versions.map((v: { is_current: number }) => v.is_current)).toEqual([0, 1]);
-    expect(sdk.parse).not.toHaveBeenCalled();
+    expect(sdk.create).not.toHaveBeenCalled();
   });
 });
 
@@ -189,13 +190,13 @@ describe("live analysis (SDK mocked)", () => {
     expect((await p.analyze(cookie, "cap")).json.error.reason).toBe("cap_reached");
     expect((await p.call("GET", "/api/session", cookie)).json.live).toMatchObject({ available: false, reason: "cap_reached" });
     expect(p.raw.prepare("SELECT COUNT(*) AS n FROM jobs").get()).toEqual({ n: 0 });
-    expect(sdk.parse).not.toHaveBeenCalled();
+    expect(sdk.create).not.toHaveBeenCalled();
   });
 
   it("success: obligations are verified, matches are proposed, the expiry rule overrides the model, nothing is approved, both calls are settled", async () => {
     const p = pilot({ ANTHROPIC_API_KEY: "test-key" }); p.withCase();
     const { cookie } = await p.login();
-    sdk.parse.mockResolvedValueOnce(reply(EXTRACTED)).mockResolvedValueOnce(reply(MATCHED));
+    sdk.create.mockResolvedValueOnce(reply(EXTRACTED)).mockResolvedValueOnce(reply(MATCHED));
     const r = await p.analyze(cookie, "ok");
     expect(r.json.job).toMatchObject({ status: "reviewable", mode: "live", error: null });
     expect(JSON.parse(r.json.job.result)).toMatchObject({ inserted: 2, unverified: 0, model: "claude-haiku-5-5", matching: { proposed: 2, supports: 1, expired: 1 }, matching_error: null });
@@ -207,25 +208,26 @@ describe("live analysis (SDK mocked)", () => {
     expect(p.ledger()).toEqual([{ run_id: "pw1:pilot-key-ok", status: "settled", purpose: "extract" }, { run_id: "pw1:pilot-key-ok:match", status: "settled", purpose: "match" }]);
     expect(p.budget()).toEqual({ settled_nano: 2 * (400 * 100 + 200 * 500), reserved_nano: 0 });
     // Page text and evidence reach the model as tagged content; a retry with the same key spends nothing more.
-    expect(sdk.parse.mock.calls[0]![0].messages[0].content).toContain('<page document_id="d1" page_no="1">');
-    expect(sdk.parse.mock.calls[1]![0].messages[0].content).toContain('<evidence id="ev-itil"');
+    expect(sdk.create.mock.calls[0]![0].messages[0].content).toContain('<page document_id="d1" page_no="1">');
+    expect(sdk.create.mock.calls[1]![0].messages[0].content).toContain('<evidence id="ev-itil"');
     expect((await p.analyze(cookie, "ok")).json.reused).toBe(true);
-    expect(sdk.parse).toHaveBeenCalledTimes(2);
+    expect(sdk.create).toHaveBeenCalledTimes(2);
   });
 
   it.each([["refusal", reply(null, "refusal")], ["truncated", reply(EXTRACTED, "max_tokens")], ["malformed", reply(null)]] as const)(
     "%s: the job fails with that code, the call is still billed, and no obligation is stored", async (code, res) => {
       const p = pilot({ ANTHROPIC_API_KEY: "test-key" }); p.withCase();
-      sdk.parse.mockResolvedValueOnce(res);
+      sdk.create.mockResolvedValueOnce(res);
       const r = await p.analyze((await p.login()).cookie, code);
       expect(r.json.job).toMatchObject({ status: "failed", error: code, mode: "live", result: null });
       expect(p.ledger()).toEqual([{ run_id: `pw1:pilot-key-${code}`, status: "settled", purpose: "extract" }]);
       expect(p.raw.prepare("SELECT COUNT(*) AS n FROM requirements").get()).toEqual({ n: 0 });
+      expect(p.budget().reserved_nano).toBe(0); // settled, not left unknown
     });
 
   it("timeout: the job fails as timeout, the ledger row is unknown and its reservation stays held", async () => {
     const p = pilot({ ANTHROPIC_API_KEY: "test-key" }); p.withCase();
-    sdk.parse.mockRejectedValueOnce(Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" }));
+    sdk.create.mockRejectedValueOnce(Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" }));
     const r = await p.analyze((await p.login()).cookie, "slow");
     expect(r.json.job).toMatchObject({ status: "failed", error: "timeout" });
     expect(p.ledger()).toEqual([{ run_id: "pw1:pilot-key-slow", status: "unknown", purpose: "extract" }]);
@@ -240,12 +242,12 @@ describe("live analysis (SDK mocked)", () => {
     expect(r.json.job).toMatchObject({ status: "failed", error: "cap_reached" });
     expect(p.ledger()).toEqual([{ run_id: "pw1:pilot-key-tight", status: "refused", purpose: "extract" }]);
     expect(p.budget()).toEqual({ settled_nano: 0, reserved_nano: 0 });
-    expect(sdk.parse).not.toHaveBeenCalled();
+    expect(sdk.create).not.toHaveBeenCalled();
   });
 
   it("a failed matching step keeps the verified obligations and says matching did not run", async () => {
     const p = pilot({ ANTHROPIC_API_KEY: "test-key" }); p.withCase();
-    sdk.parse.mockResolvedValueOnce(reply(EXTRACTED)).mockResolvedValueOnce(reply(null, "refusal"));
+    sdk.create.mockResolvedValueOnce(reply(EXTRACTED)).mockResolvedValueOnce(reply(null, "refusal"));
     const r = await p.analyze((await p.login()).cookie, "half");
     expect(r.json.job.status).toBe("reviewable");
     expect(JSON.parse(r.json.job.result)).toMatchObject({ inserted: 2, matching: null, matching_error: "refusal" });
@@ -256,7 +258,7 @@ describe("live analysis (SDK mocked)", () => {
     const w = world({ ANTHROPIC_API_KEY: "test-key" }), s = await w.start();
     const r = await w.call("POST", `/api/notices/${NOTICE}/versions/2/analyze`, s.cookie, { idempotency_key: "demo-key-0001" });
     expect(r.json.job).toMatchObject({ status: "reviewable", mode: "recorded" });
-    expect(sdk.parse).not.toHaveBeenCalled();
+    expect(sdk.create).not.toHaveBeenCalled();
     expect(sdk.count).not.toHaveBeenCalled();
     // The recorded matching went through the same checks: the invented evidence quote is not counted as support.
     const rows = (await w.call("GET", `/api/notices/${NOTICE}/versions/2/requirements`, s.cookie)).json.requirements as { quote: string; match: { assessment: string; evidence_id: string | null; rationale: string; review_status: string } | null }[];
@@ -267,7 +269,7 @@ describe("live analysis (SDK mocked)", () => {
     expect(by("site visit").match).toMatchObject({ assessment: "gap", evidence_id: null });
     expect(by("remains responsible").match!.rationale).toBe("No evidence item shares terms with this requirement.");
     expect(by("ISO 27001").match).toBeNull(); // an unverified obligation is not matched at all
-    expect(JSON.parse(r.json.job.result).matching).toEqual({ proposed: 5, supports: 0, downgraded: 1, expired: 0, undated: 0, no_candidates: 1 });
+    expect(JSON.parse(r.json.job.result).matching).toEqual({ proposed: 5, supports: 0, downgraded: 1, expired: 0, undated: 0, lapsed: 0, no_candidates: 1 });
   });
 });
 

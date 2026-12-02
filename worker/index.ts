@@ -196,12 +196,13 @@ app.post("/api/admin/eval", async (c) => {
   if (!b.ok) return b.res;
   const { run_id, model, input } = b.data, db = d1(c.env.DB), started = Date.now();
   let cost = 0, step: "extract" | "match" = "extract";
+  let kept: ((matching_error: string) => object) | null = null;   // set once the extraction has been checked
   try {
     // Step 1: the extraction call, exactly as runJob makes it.
     const ex = await meteredClaude(c.env, db, { runId: run_id, purpose: "eval", model, promptVersion: PROMPT_VERSION, system: EXTRACT_SYSTEM,
       user: extractUser(input.extract.pages), schema: Extraction, maxTokens: EXTRACT_MAX_TOKENS });
     cost += ex.costNano;
-    if (!ex.ok) return c.json({ ok: false, step, reason: ex.reason, cost_nano: cost });
+    if (!ex.ok) return c.json({ ok: false, step, reason: ex.reason, detail: ex.detail ?? null, cost_nano: cost });
     const checked = checkExtraction(ex.data, new Map(input.extract.pages.map((p) => [`${p.document_id}|${p.page_no}`, p.text])));
     const keys = [...checked.drafts.keys()];
     const extraction = {
@@ -211,6 +212,9 @@ app.post("/api/admin/eval", async (c) => {
       unreadable_pages: checked.unreadable_pages,
     };
 
+    const partial = (matching_error: string) => ({ output: { extraction, matching: { assessments: [], not_sent: [] }, matching_error, usage: null, latency_ms: Date.now() - started },
+      raw: { extraction: ex.data, matching: null }, model, prompt_version: `${PROMPT_VERSION}+${MATCH_PROMPT_VERSION}` });
+    kept = partial;
     // Step 2: the matching call. Candidates are picked by the product's own keyword rule from the evidence file.
     const m = input.match;
     let rawMatching: Matching = { assessments: [] };
@@ -227,7 +231,8 @@ app.post("/api/admin/eval", async (c) => {
         const ma = await meteredClaude(c.env, db, { runId: `${run_id}:match`, purpose: "eval", model, promptVersion: MATCH_PROMPT_VERSION, system: MATCH_SYSTEM,
           user: matchUser(asked, dueAsWritten(m.response_due, m.response_due_tz ?? input.notice?.response_due_tz)), schema: Matching, maxTokens: MATCH_MAX_TOKENS });
         cost += ma.costNano;
-        if (!ma.ok) return c.json({ ok: false, step, reason: ma.reason, cost_nano: cost });
+        // The extraction was paid for and checked. A live job keeps it and records that matching did not run; so does this.
+        if (!ma.ok) return c.json({ ok: false, step, reason: ma.reason, detail: ma.detail ?? null, cost_nano: cost, ...partial(ma.reason) });
         rawMatching = ma.data;
         const said = new Map(ma.data.assessments.map((a) => [a.requirement_id, a]));
         matching.assessments = asked.map((t) => {
@@ -247,9 +252,10 @@ app.post("/api/admin/eval", async (c) => {
       model, prompt_version: `${PROMPT_VERSION}+${MATCH_PROMPT_VERSION}`, prompt_versions: { extract: PROMPT_VERSION, match: MATCH_PROMPT_VERSION }, cost_nano: cost, latency_ms });
   } catch (e) {
     // Refused before anything was sent for this step: no key, stale prices, unknown model, prompt too large, cap, kill switch, or a run ID already used.
-    if (e instanceof PaidCallRefused) return fail(c, 402, e.reason, `The paid call was refused: ${e.reason}.`, { step, cost_nano: cost });
+    // When this happens at the matching step, the checked extraction is returned with the error.
+    if (e instanceof PaidCallRefused) return fail(c, 402, e.reason, `The paid call was refused: ${e.reason}.`, { step, cost_nano: cost, ...(kept ? kept(e.reason) : {}) });
     // The provider failed or timed out. The ledger row is left as meteredClaude recorded it (released or unknown).
-    return fail(c, 502, failureCode(e), "The provider call did not complete.", { step, cost_nano: cost });
+    return fail(c, 502, failureCode(e), "The provider call did not complete.", { step, cost_nano: cost, ...(kept ? kept(failureCode(e)) : {}) });
   }
 });
 

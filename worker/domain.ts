@@ -4,9 +4,9 @@ import { z } from "zod";
 import fixture from "../fixtures/synthetic-case.json";
 import recorded from "../fixtures/recorded-extraction.json";
 import recordedMatching from "../fixtures/recorded-matching.json";
-import { Extraction, EXTRACT_SYSTEM, PROMPT_VERSION, applyExtraction, deadlineOnPage, expiredBeforeDue, extractUser } from "./analyze";
+import { Extraction, EXTRACT_SYSTEM, PROMPT_VERSION, applyExtraction, checkDeadline, expiredBeforeDue, extractUser } from "./analyze";
 import { csv, sha256Hex, type d1 } from "./lib";
-import { EXPIRING_KINDS, MATCH_PROMPT_VERSION, MATCH_SYSTEM, Matching, applyMatches, matchInputs, matchUser, type MatchCounts } from "./match";
+import { EXPIRING_KINDS, saysLapsed, MATCH_PROMPT_VERSION, MATCH_SYSTEM, Matching, applyMatches, matchInputs, matchUser, type MatchCounts } from "./match";
 import { PaidCallRefused, meteredClaude } from "./meter";
 import { verifySpan } from "./spans";
 
@@ -45,9 +45,9 @@ export async function seedDemo(db: Sql, ws: string): Promise<Record<string, numb
   // Spans are computed here, by the same check a live result passes through. The fixture cannot assert its own verification.
   const requirements = f.requirements.map((r) => {
     const page = textOf.get(`${r.document_id}|${r.page_no}`) ?? "", span = verifySpan(page, r.quote);
-    const deadline_status = deadlineOnPage(r.deadline, r.quote, page);
+    const dl = checkDeadline(r.deadline, r.quote, page), deadline_status = dl.status;
     return { ...r, notice_external_id: f.clause_sample.notice, span_start: span.ok ? span.start : null, span_end: span.ok ? span.end : null,
-      span_count: span.ok ? span.count : null, deadline_status, deadline: deadline_status === "verified" ? r.deadline : null,
+      span_count: span.ok ? span.count : null, deadline_status, deadline: dl.deadline,
       span_status: span.ok ? "verified" : span.reason, classification: span.ok ? r.classification : "uncertain",
       origin: "model", run_id: "fixture", model: recorded.model, prompt_version: PROMPT_VERSION };
   });
@@ -85,7 +85,7 @@ type Row = {
   evidence_id: string | null; assessment: string | null; rationale: string | null; review_status: string | null;
   reviewed_by: string | null; reviewed_at: string | null; assigned_to: string | null; match_version: number | null;
   evidence_quote: string | null; evidence_quote_status: string | null; match_origin: string | null;
-  span_count: number | null; deadline_status: string | null; conflicts: string | null; evidence_kind: string | null;
+  span_count: number | null; deadline_status: string | null; conflicts: string | null; evidence_kind: string | null; evidence_body: string | null;
   evidence_title: string | null; evidence_holder: string | null; valid_to_date: string | null;
 };
 
@@ -93,6 +93,8 @@ export type Requirement = ReturnType<typeof shape>;
 
 function shape(r: Row, old: Map<string, { id: string; quote: string; obligation: string; deadline: string | null; document_id: string; page_no: number; notice_version: number }>) {
   const expired = r.assessment != null && expiredBeforeDue(r.valid_to_date, r.response_due);
+  // An item of a kind that lapses whose own text says it has: never support, whatever was stored.
+  const lapsed = r.assessment === "supports" && r.evidence_kind != null && EXPIRING_KINDS.has(r.evidence_kind) && saysLapsed(r.evidence_body ?? "");
   // Evidence of a kind that lapses, with no validity date on file, is never full support.
   const undated = r.assessment === "supports" && r.evidence_kind != null && EXPIRING_KINDS.has(r.evidence_kind) && !r.valid_to_date;
   const ignored = r.ignored_by != null;
@@ -105,15 +107,16 @@ function shape(r: Row, old: Map<string, { id: string; quote: string; obligation:
     : !verified ? "The quoted passage was not verified against the page."
     : r.assessment !== "supports" ? "The company file does not support this requirement, so it cannot be approved as a fact. Assign the gap instead."
     : expired ? "The evidence expires before the offer is due."
+    : lapsed ? "The evidence text says it is no longer in force."
     : undated ? "The evidence has no validity date on file, so it cannot be approved as full support."
     : null;
-  const status = r.change === "deleted" ? "deleted" : r.assessment == null ? "not_assessed" : r.assessment === "supports" && !expired && !undated ? "supported" : r.assigned_to ? "gap" : "unassigned";
+  const status = r.change === "deleted" ? "deleted" : r.assessment == null ? "not_assessed" : r.assessment === "supports" && !expired && !undated && !lapsed ? "supported" : r.assigned_to ? "gap" : "unassigned";
   return {
     id: r.id, notice_id: r.notice_external_id, notice_version: r.notice_version, version: r.version,
     obligation: r.obligation, reviewer_edit: r.reviewer_edit, quote: r.quote,
     classification: r.classification, change: r.change, responsible_party: r.responsible_party, deadline: r.deadline,
     span: verified ? { start: r.span_start!, end: r.span_end! } : null, span_status: r.span_status, span_count: r.span_count ?? (verified ? 1 : 0),
-    deadline_dropped: r.deadline_status === "not_found",
+    deadline_dropped: r.deadline_status === "not_found" || r.deadline_status === "not_a_deadline", deadline_drop_reason: r.deadline_status === "verified" ? null : r.deadline_status,
     conflicts: (r.conflicts ? JSON.parse(r.conflicts) : []) as { id: string; reason: string }[],
     source: { document_id: r.document_id, filename: r.filename, page_no: r.page_no, page_count: r.page_count, text_quality: r.text_quality, notice_version: r.doc_version },
     supersedes: r.supersedes_id ? old.get(r.supersedes_id) ?? null : null,
@@ -137,7 +140,7 @@ export async function listRequirements(db: Sql, ws: string, noticeId: string, ve
   const rows = await db.all<Row>(
     `SELECT r.*, d.filename, d.page_count, d.text_quality, d.notice_version AS doc_version, n.response_due,
        m.evidence_id, m.assessment, m.rationale, m.review_status, m.reviewed_by, m.reviewed_at, m.assigned_to, m.version AS match_version, m.evidence_quote, m.evidence_quote_status, m.origin AS match_origin,
-       e.title AS evidence_title, e.holder AS evidence_holder, e.valid_to_date, e.kind AS evidence_kind
+       e.title AS evidence_title, e.holder AS evidence_holder, e.valid_to_date, e.kind AS evidence_kind, e.body AS evidence_body
      FROM requirements r
      JOIN documents d ON d.workspace_id = r.workspace_id AND d.id = r.document_id
      JOIN notices n ON n.workspace_id = r.workspace_id AND n.external_id = r.notice_external_id AND n.version = r.notice_version

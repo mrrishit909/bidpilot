@@ -1,19 +1,34 @@
 {
   "label": "Recorded example, not a live analysis",
-  "provenance": "Written by hand on 2026-11-29 in the shape of match-v1 output. No model call produced this file. It is replayed through the same candidate check, quote verification and expiry rule a live result would pass through.",
+  "provenance": "Written by hand on 2026-11-29 in the shape of match-v3 output. No model call produced this file. It is replayed through the same candidate check, quote verification and expiry rule a live result would pass through.",
   "notice_external_id": "NRTA-SYN-26-0042",
   "notice_version": 2,
-  "prompt_version": "match-v1",
+  "prompt_version": "match-v3",
   "notes": [
     "The first assessment claims support with an evidence quote that is not in the item. The pipeline must refuse to count it as support.",
     "Requirements are named by their solicitation quote because requirement IDs are assigned when the job runs."
   ],
   "assessments": [
-    { "requirement_quote": "The Offeror shall identify in its staffing plan which positions are remote.", "evidence_id": "ev-staffing-plan", "assessment": "supports",
-      "evidence_quote": "Tier 2 positions are designated remote in the staffing plan.", "rationale": "The staffing plan names the remote positions." },
-    { "requirement_quote": "The Offeror shall acknowledge receipt of each amendment on the cover page of its offer.", "evidence_id": "ev-cover-letter", "assessment": "does_not_support",
-      "evidence_quote": "Acknowledges the 180-day limit on key personnel substitution.", "rationale": "The draft cover letter acknowledges the substitution limit. It does not acknowledge any amendment." },
-    { "requirement_quote": "Offerors should confirm site visit attendance by email to the Contracting Officer no later than November 30, 2026.", "evidence_id": null, "assessment": "gap",
-      "evidence_quote": null, "rationale": "Nothing on file shows that attendance was confirmed." }
+    {
+      "requirement_quote": "The Offeror shall identify in its staffing plan which positions are remote.",
+      "evidence_id": "ev-staffing-plan",
+      "assessment": "supports",
+      "evidence_quote": "Tier 2 positions are designated remote in the staffing plan.",
+      "rationale": "The staffing plan names the remote positions."
+    },
+    {
+      "requirement_quote": "The Offeror shall acknowledge receipt of each amendment on the cover page of its offer.",
+      "evidence_id": "ev-cover-letter",
+      "assessment": "does_not_support",
+      "evidence_quote": "Acknowledges the 180-day limit on key personnel substitution.",
+      "rationale": "The draft cover letter acknowledges the substitution limit. It does not acknowledge any amendment."
+    },
+    {
+      "requirement_quote": "Offerors should confirm site visit attendance by email to the Contracting Officer no later than November 30, 2026.",
+      "evidence_id": null,
+      "assessment": "gap",
+      "evidence_quote": null,
+      "rationale": "Nothing on file shows that attendance was confirmed."
+    }
   ]
 }
