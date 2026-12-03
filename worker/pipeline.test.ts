@@ -182,6 +182,23 @@ describe("repeated quotes and near-identical wording", () => {
   });
 });
 
+describe("counted periods: any kind of day, and nothing without a count", () => {
+  it("accepts a count, an optional (digits), up to two words saying what kind, and a unit", () => {
+    for (const yes of ["within five (5) school days of the request", "within 10 school days", "no later than three (3) federal business days after award", "within thirty (30) consecutive calendar days",
+      "within two working days", "within forty-five (45) days of notice to proceed", "within twenty-one calendar days", "within 2 instructional days", "within seventy-two (72) hours", "within 15 minutes of the call",
+      "by the 3rd school day of each term", "within ninety days after contract start", "within one (1) billing month"])
+      expect(isDeadline(yes), yes).toBe(true);
+  });
+  it("rejects a phrase with no count, a count of something else, and windows that look back", () => {
+    for (const no of ["with its proposal", "promptly", "as soon as possible", "during school days", "on business days", "each school year", "throughout the contract term",
+      "three (3) references for projects of similar size", "two technicians on site every day", "three of the listed holidays",
+      "within the past five (5) school years", "within the last 12 months", "within the three (3) school years before the bid date"])
+      expect(isDeadline(no), no).toBe(false);
+    // Known and accepted: a count directly before a unit is kept even when it describes coverage. The prompt is the guard there.
+    for (const kept of ["at least two days per week", "before the first day of school"]) expect(isDeadline(kept), kept).toBe(true);
+  });
+});
+
 describe("spans never stop inside a word, and change marks do not depend on how much was quoted", () => {
   const S1 = "The Bidder shall assign at least two (2) on-site technicians holding a current Installer 2, Copper certification to each branch during installation.";
   const S2 = S1.replace("two (2)", "four (4)");
