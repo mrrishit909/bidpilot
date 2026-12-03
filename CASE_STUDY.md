@@ -1,6 +1,6 @@
 # BidPilot case study (draft)
 
-Live URL: https://bidpilot.mrrishit909.workers.dev. Cost of the first live run: **pending live run**. Repository: github.com/mrrishit909/bidpilot.
+Live URL: https://bidpilot.mrrishit909.workers.dev. Live model: claude-sonnet-5-5. Cost of a live analysis (two calls, synthetic two-page RFP): about $0.027 to $0.031. Repository: github.com/mrrishit909/bidpilot.
 
 ## The buyer's decision
 
@@ -43,7 +43,9 @@ Only what was measured, all on a local build with synthetic data:
 | Matrix query on 72,000 obligations in 40 workspaces | Median 0.43 ms for 150 rows, by index | `evidence/scale.md`, local SQLite, not D1 |
 | Reflow | No horizontal scrolling at 320 px or at 200% zoom (emulated) on landing and dossier | `e2e/evidence.spec.ts` |
 
-Not measured, and so not claimed: extraction recall, citation accuracy, unsupported-claim rate, cost per reviewed solicitation, time from document receipt to a reviewed matrix, and anything on a real device or a deployed URL. No live model call has been made. The price on the pricing page is a hypothesis; there are no customers, no pilots and no revenue.
+Measured live (2026-12-03, Sonnet 5.5, synthetic documents, one independent evaluator): on 8 held-out cases, 78 of 78 obligations found with verified quotes, 114 of 114 citations correct, every amendment change detected, 0 critical failures, median 12.1 s and at most $0.058 per solicitation. A pilot journey on the deployed site (sign in, evidence, upload, live analysis) listed 8 of 8 obligations with 0 unverified quotes in 14.9 s for $0.027. Eight cases cannot establish a rate. Total model spend for development, evaluation and live runs: $1.28.
+
+Not measured, and so not claimed: time from document receipt to a reviewed matrix, scanned or full-length solicitations, and anything on a real device. The price on the pricing page is a hypothesis; there are no customers, no pilots and no revenue.
 
 ## Try it
 
