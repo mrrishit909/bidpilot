@@ -208,7 +208,9 @@ app.post("/api/admin/eval", async (c) => {
     const extraction = {
       obligations: [...checked.drafts.values()].map((d) => ({ document_id: d.document_id, page_no: d.page_no, quote: d.quote, obligation: d.obligation, responsible_party: d.responsible_party,
         deadline: d.deadline, classification: d.classification, conflicts_with: (d.conflicts ?? []).map((x) => ({ index: keys.indexOf(x.key), reason: x.reason })),
-        span_status: d.span_status, span_count: d.span_count ?? 0, deadline_status: d.deadline_status ?? null })),
+        span_status: d.span_status, span_count: d.span_count ?? 0, deadline_status: d.deadline_status ?? null,
+        // What change detection compares across versions: the stored sentence or sentences around the verified span.
+        span_start: d.span_start, span_end: d.span_end, clause: d.clause ?? null })),
       unreadable_pages: checked.unreadable_pages,
     };
 

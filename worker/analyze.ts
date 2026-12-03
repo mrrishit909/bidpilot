@@ -2,7 +2,7 @@
 // quotes, applies deterministic rules, and never sets an approval.
 import { z } from "zod";
 import type { Db } from "./meter";
-import { escapePrompt, normalize, unescapePrompt, verifySpan } from "./spans";
+import { clauseAround, escapePrompt, normalize, unescapePrompt, verifySpan } from "./spans";
 
 // v2: untrusted text is escaped in the prompt and the model may report conflicts.
 // v3: the deadline field is defined (a date or a counted period, one per obligation) and a conflict names the other
@@ -61,13 +61,15 @@ const sameKey = (s: string) => normalize(s).text.trim().toLowerCase().replace(/^
 // hours of coverage or a look-back window ("within the past three years"). Such a phrase stays in the quote; it does not
 // go in the field that a bid calendar is built from.
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
-const COUNT = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|fifteen|twenty|thirty|forty|forty-five|sixty|ninety|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|fifteenth|thirtieth|last)";
+const COUNT = "(?:\\d+(?:st|nd|rd|th)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|fifteen|twenty|thirty|forty|forty-five|sixty|ninety|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|fifteenth|thirtieth|last)";
 const CALENDAR_DATE = new RegExp(`\\b${MONTH}\\.?\\s+\\d{1,2}\\b|\\b\\d{1,2}\\s+${MONTH}\\b|\\b\\d{1,2}/\\d{1,2}/\\d{2,4}\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b`, "i");
-const COUNTED_PERIOD = new RegExp(`\\b${COUNT}\\b(?:\\s*\\(\\d+\\))?\\s+(?:calendar\\s+|business\\s+|working\\s+)?(?:day|week|month|hour|year)s?\\b`, "i");
+const COUNTED_PERIOD = new RegExp(`\\b${COUNT}\\b(?:\\s*\\(\\d+\\))?\\s+(?:(?:calendar|business|working|consecutive|full)\\s+){0,2}(?:minute|day|week|month|hour|year)s?\\b`, "i");
 const LOOK_BACK = /\b(?:past|last|preceding|previous|prior)\s+(?:\w+\s+)?(?:\(\d+\)\s+)?(?:calendar\s+|business\s+)?(?:day|week|month|year)s?\b/i;
+// "within the twelve (12) months before the due date" is a window that says how old something may be, not a point to act by.
+const WINDOW_BEFORE = /\bwithin\s+(?:the\s+)?\S+(?:\s*\(\d+\))?\s+(?:(?:calendar|business|working|consecutive|full)\s+){0,2}(?:day|week|month|year)s?\s+(?:before|preceding|prior\s+to)\b/i;
 export function isDeadline(text: string): boolean {
   const t = normalize(text).text;
-  return CALENDAR_DATE.test(t) || (COUNTED_PERIOD.test(t) && !LOOK_BACK.test(t));
+  return CALENDAR_DATE.test(t) || (COUNTED_PERIOD.test(t) && !LOOK_BACK.test(t) && !WINDOW_BEFORE.test(t));
 }
 
 // A deadline is kept only if it is a deadline in that sense AND its words are in the verified quote or elsewhere on the
@@ -108,7 +110,10 @@ type Base = { id: string; document_id: string; page_no: number; span_start: numb
   obligation: string; responsible_party: string | null; deadline: string | null; classification: string };
 type Draft = { document_id: string; page_no: number; span_start: number | null; span_end: number | null; span_status: string; quote: string; obligation: string;
   responsible_party: string | null; deadline: string | null; classification: string; change: string; supersedes_id: string | null;
-  span_count?: number | null; deadline_status?: string | null; conflicts?: { key: string; reason: string }[] };
+  span_count?: number | null; deadline_status?: string | null; conflicts?: { key: string; reason: string }[];
+  // The whole sentence or sentences of the stored page around the verified span. Change marks are decided on this, never on
+  // the quote, so how much of a clause the model happened to quote does not change the mark. Not stored: recomputed from offsets.
+  clause?: string | null };
 
 // Everything code decides about a model's extraction before anything is stored. Pure: no database, no workspace.
 // Used by applyExtraction (the live and recorded job) and by POST /api/admin/eval, so the two cannot drift.
@@ -132,7 +137,7 @@ export function checkExtraction(ex: Extraction, pageText: Map<string, string>) {
     const dl = checkDeadline(o.deadline, quote, text), deadline_status = dl.status;
     if (deadline_status && deadline_status !== "verified") deadlines_dropped++;
     drafts.set(key, { document_id: o.document_id, page_no: o.page_no, span_start: span.ok ? span.start : null, span_end: span.ok ? span.end : null,
-      span_count: span.ok ? span.count : null, deadline_status, conflicts: [],
+      span_count: span.ok ? span.count : null, deadline_status, conflicts: [], clause: span.ok ? clauseAround(text!, span.start, span.end) : null,
       span_status: span.ok ? "verified" : span.reason, quote, obligation: o.obligation, responsible_party: o.responsible_party,
       // A deadline that is not on the page, or is not a date or counted period, is not stored. The row says one was drafted and dropped.
       deadline: dl.deadline,
@@ -188,42 +193,51 @@ export async function applyExtraction(
   const base = baseVersion == null ? [] : await db.all<Base>(
     `SELECT id, document_id, page_no, span_start, span_end, span_status, quote, obligation, responsible_party, deadline, classification
      FROM requirements WHERE workspace_id = ? AND notice_external_id = ? AND notice_version = ? AND change != 'deleted'`, m.ws, m.noticeId, baseVersion);
-  const baseByQuote = new Map(base.map((r) => [sameKey(r.quote), r]));
+  // What is compared across versions is the clause on the stored page around each verified span, not the quoted string.
+  const basePageRows = baseVersion == null ? [] : await db.all<{ document_id: string; page_no: number; text: string }>(
+    `SELECT p.document_id, p.page_no, p.text FROM pages p JOIN documents d ON d.workspace_id = p.workspace_id AND d.id = p.document_id
+     WHERE p.workspace_id = ? AND d.notice_external_id = ? AND d.notice_version = ?`, m.ws, m.noticeId, baseVersion);
+  const basePageText = new Map(basePageRows.map((p) => [`${p.document_id}|${p.page_no}`, p.text]));
+  const baseClause = new Map(base.map((b) => {
+    const text = basePageText.get(`${b.document_id}|${b.page_no}`);
+    return [b.id, b.span_status === "verified" && b.span_start != null && b.span_end != null && text != null ? clauseAround(text, b.span_start, b.span_end) : b.quote];
+  }));
+  const clauseOf = (d: Draft) => d.clause ?? d.quote;
+  const baseByClause = new Map(base.map((r) => [sameKey(baseClause.get(r.id)!), r]));
 
-  // 1. Validate what the model returned (shared with the operator's evaluation route), then pair each row with an
-  //    identical baseline quote where there is one.
+  // 1. Validate what the model returned (shared with the operator's evaluation route), then pair each row with a
+  //    baseline row whose clause is the same sentence.
   const checked = checkExtraction(ex, pageText);
   const { drafts, unverified, deadlines_dropped, conflicts } = checked;
   const usedBase = new Set<string>();
   for (const d of drafts.values()) {
-    const same = baseByQuote.get(sameKey(d.quote));
-    if (same) usedBase.add(same.id);
-    d.change = baseVersion == null || same ? "unchanged" : "new";
-    d.supersedes_id = same?.id ?? null;
+    const same = baseByClause.get(sameKey(clauseOf(d)));
+    const free = same && !usedBase.has(same.id) ? same : undefined;      // two quotes of one clause: only the first takes the baseline row
+    if (free) usedBase.add(free.id);
+    d.change = baseVersion == null || free ? "unchanged" : "new";
+    d.supersedes_id = free?.id ?? null;
   }
   const inserted = drafts.size;
 
   // 2. Reworded obligations: best score first, each side used once. Only verified quotes can claim to supersede something.
-  //    The score is the overlap of the two quotes or of their best pair of sentences, so a version quoted one sentence
-  //    longer still pairs with its earlier wording.
-  const basePages = baseVersion == null ? [] : (await db.all<{ text: string }>(
-    `SELECT p.text FROM pages p JOIN documents d ON d.workspace_id = p.workspace_id AND d.id = p.document_id
-     WHERE p.workspace_id = ? AND d.notice_external_id = ? AND d.notice_version = ?`, m.ws, m.noticeId, baseVersion)).map((p) => normalize(p.text).text.toLowerCase());
-  // Every sentence of the quote stands word for word in the baseline version: nothing in it was changed by the amendment.
-  const standsInBase = (quote: string) => { const ss = sentences(quote); return ss.length > 0 && ss.every((x) => basePages.some((p) => p.includes(x.toLowerCase()))); };
+  //    The score is the overlap of the two clauses or of their best pair of sentences.
+  const basePages = basePageRows.map((p) => normalize(p.text).text.toLowerCase());
+  // Every sentence of the clause stands word for word in the baseline version: nothing in it was changed by the amendment.
+  const standsInBase = (clause: string) => { const ss = sentences(clause); return ss.length > 0 && ss.every((x) => basePages.some((p) => p.includes(x.toLowerCase()))); };
   const pairs: { d: Draft; b: Base; score: number }[] = [];
   for (const d of drafts.values()) if (d.change === "new" && d.span_status === "verified")
-    for (const b of base) if (!usedBase.has(b.id) && b.span_status === "verified") { const score = pairScore(d.quote, b.quote); if (score >= CHANGED_THRESHOLD) pairs.push({ d, b, score }); }
+    for (const b of base) if (!usedBase.has(b.id) && b.span_status === "verified") { const score = pairScore(clauseOf(d), baseClause.get(b.id)!); if (score >= CHANGED_THRESHOLD) pairs.push({ d, b, score }); }
   pairs.sort((x, y) => y.score - x.score);
   let changed = 0;
   for (const { d, b } of pairs) {
     if (d.change !== "new" || usedBase.has(b.id)) continue;
     d.supersedes_id = b.id; usedBase.add(b.id);
-    if ((overlap(d.quote, b.quote) >= UNCHANGED_THRESHOLD && numbers(d.quote) === numbers(b.quote)) || standsInBase(d.quote)) d.change = "unchanged";
+    const mine = clauseOf(d), theirs = baseClause.get(b.id)!;
+    if ((overlap(mine, theirs) >= UNCHANGED_THRESHOLD && numbers(mine) === numbers(theirs)) || standsInBase(mine)) d.change = "unchanged";
     else { d.change = "changed"; changed++; }
   }
   // Text that already stood in the baseline version is not new, even if the earlier run did not draft a row for it.
-  for (const d of drafts.values()) if (d.change === "new" && d.span_status === "verified" && standsInBase(d.quote)) d.change = "unchanged";
+  for (const d of drafts.values()) if (d.change === "new" && d.span_status === "verified" && standsInBase(clauseOf(d))) d.change = "unchanged";
 
   // 3. Baseline obligations with no counterpart were deleted. The row cites the ORIGINAL document and page, so it still opens there.
   //    Skipped when this version does not restate the solicitation: silence in an answers-only amendment deletes nothing.
