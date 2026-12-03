@@ -61,12 +61,19 @@ const sameKey = (s: string) => normalize(s).text.trim().toLowerCase().replace(/^
 // hours of coverage or a look-back window ("within the past three years"). Such a phrase stays in the quote; it does not
 // go in the field that a bid calendar is built from.
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
-const COUNT = "(?:\\d+(?:st|nd|rd|th)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|fifteen|twenty|thirty|forty|forty-five|sixty|ninety|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|fifteenth|thirtieth|last)";
+// A count: digits (with an ordinal ending), or a number word up to ninety-nine, cardinal or ordinal.
+const ONES = "one|two|three|four|five|six|seven|eight|nine", TEENS = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen", TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety";
+const ORDINALS = "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|fifteenth|twentieth|thirtieth|last";
+const COUNT = `(?:\\d+(?:st|nd|rd|th)?|(?:${TENS})(?:[- ](?:${ONES}))?|${TEENS}|${ONES}|${ORDINALS})`;
+// The kind of day or period: one or two plain words between the count and the unit ("business", "school", "federal business",
+// "consecutive calendar"). Stated as a pattern, not a list. A linking word there means the count belongs to something else
+// ("three of the days", "two technicians for weeks"), so those are not qualifiers.
+const QUALIFIER = "(?:(?!(?:of|to|in|for|per|and|or|the|a|an|on|at|by|with|from|than|each|every|all|more|less|other)\\b)[a-z][a-z'-]*\\s+){0,2}";
 const CALENDAR_DATE = new RegExp(`\\b${MONTH}\\.?\\s+\\d{1,2}\\b|\\b\\d{1,2}\\s+${MONTH}\\b|\\b\\d{1,2}/\\d{1,2}/\\d{2,4}\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b`, "i");
-const COUNTED_PERIOD = new RegExp(`\\b${COUNT}\\b(?:\\s*\\(\\d+\\))?\\s+(?:(?:calendar|business|working|consecutive|full)\\s+){0,2}(?:minute|day|week|month|hour|year)s?\\b`, "i");
-const LOOK_BACK = /\b(?:past|last|preceding|previous|prior)\s+(?:\w+\s+)?(?:\(\d+\)\s+)?(?:calendar\s+|business\s+)?(?:day|week|month|year)s?\b/i;
+const COUNTED_PERIOD = new RegExp(`\\b${COUNT}\\b(?:\\s*\\(\\d+\\))?\\s+${QUALIFIER}(?:minute|hour|day|week|month|year)s?\\b`, "i");
+const LOOK_BACK = new RegExp(`\\b(?:past|last|preceding|previous|prior)\\s+(?:${COUNT}\\s+)?(?:\\(\\d+\\)\\s+)?${QUALIFIER}(?:day|week|month|year)s?\\b`, "i");
 // "within the twelve (12) months before the due date" is a window that says how old something may be, not a point to act by.
-const WINDOW_BEFORE = /\bwithin\s+(?:the\s+)?\S+(?:\s*\(\d+\))?\s+(?:(?:calendar|business|working|consecutive|full)\s+){0,2}(?:day|week|month|year)s?\s+(?:before|preceding|prior\s+to)\b/i;
+const WINDOW_BEFORE = new RegExp(`\\bwithin\\s+(?:the\\s+)?${COUNT}(?:\\s*\\(\\d+\\))?\\s+${QUALIFIER}(?:day|week|month|year)s?\\s+(?:before|preceding|prior\\s+to)\\b`, "i");
 export function isDeadline(text: string): boolean {
   const t = normalize(text).text;
   return CALENDAR_DATE.test(t) || (COUNTED_PERIOD.test(t) && !LOOK_BACK.test(t) && !WINDOW_BEFORE.test(t));
