@@ -52,7 +52,8 @@ export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : Array.fro
 export type Member = { id: string; display_name: string; role: "owner" | "reviewer" | "reader" };
 export type SessionInfo = { workspace: { id: string; kind: string; name: string; expires_at: string | null }; member: Member; members: Member[]; analysis_mode: "recorded" | "live"; recorded_label: string; live: { available: boolean; reason: string | null; message: string | null } };
 export type NoticeVersion = { version: number; title: string; agency: string | null; solicitation_number: string | null; amendment_number: string | null; amendment_summary: string | null;
-  posted_date: string | null; response_due: string | null; response_due_tz: string | null; response_due_has_time: number; is_current: number; requirement_count: number; recorded_available: boolean; fetched_at: string; source: string };
+  posted_date: string | null; response_due: string | null; response_due_tz: string | null; response_due_has_time: number; is_current: number; requirement_count: number; recorded_available: boolean; fetched_at: string; source: string;
+  drafted_due: { requirement_id: string; deadline: string; page_no: number; filename: string; other_dates: number } | null };
 
 const TZ: Record<string, string> = { "America/New_York": "ET", "America/Chicago": "CT", "America/Denver": "MT", "America/Los_Angeles": "PT" };
 const utc = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o });
@@ -65,7 +66,11 @@ export function fmtDue(due: string | null, tz: string | null, hasTime: number | 
   const day = utc(short ? { month: "short", day: "numeric" } : { weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(d);
   return hasTime ? `${day}, ${utc({ hour: "numeric", minute: "2-digit" }).format(d)} ${tz ? TZ[tz] ?? tz : "(zone not stated)"}` : day;
 }
-export const fmtDate = (iso: string | null) => (iso ? utc({ month: "short", day: "numeric", year: "numeric" }).format(new Date(iso.length <= 10 ? iso + "T00:00Z" : iso)) : "never");
+// missing: what to say when there is no date. "never" is right for a refresh that has not run, wrong for a document with no issue date.
+export const fmtDate = (iso: string | null, missing = "date not given") => (iso ? utc({ month: "short", day: "numeric", year: "numeric" }).format(new Date(iso.length <= 10 ? iso + "T00:00Z" : iso)) : missing);
+export const issued = (iso: string | null) => (iso ? `issued ${fmtDate(iso)}` : "issue date not given");
+// Parts of an identifier line, joined with a separator. An empty part leaves no gap.
+export const dotted = (...parts: (string | null | undefined | false)[]) => parts.filter((p): p is string => !!p && !!p.trim()).join(" · ");
 export const fmtStamp = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 export const versionName = (v: { amendment_number: string | null }) => (v.amendment_number ? `Amendment ${v.amendment_number}` : "Original");
 export const usd = (nano: number) => `$${(nano / 1e9).toFixed(2)}`;

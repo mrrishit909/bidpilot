@@ -4,7 +4,7 @@ import { z } from "zod";
 import fixture from "../fixtures/synthetic-case.json";
 import recorded from "../fixtures/recorded-extraction.json";
 import recordedMatching from "../fixtures/recorded-matching.json";
-import { Extraction, EXTRACT_SYSTEM, PROMPT_VERSION, applyExtraction, checkDeadline, expiredBeforeDue, extractUser } from "./analyze";
+import { Extraction, EXTRACT_SYSTEM, PROMPT_VERSION, applyExtraction, checkDeadline, expiredBeforeDue, extractUser, hasCalendarDate } from "./analyze";
 import { csv, sha256Hex, type d1 } from "./lib";
 import { EXPIRING_KINDS, saysLapsed, MATCH_PROMPT_VERSION, MATCH_SYSTEM, Matching, applyMatches, matchInputs, matchUser, type MatchCounts } from "./match";
 import { PaidCallRefused, meteredClaude } from "./meter";
@@ -163,6 +163,35 @@ export async function findRequirement(db: Sql, ws: string, id: string) {
   return r ? (await listRequirements(db, ws, r.notice_external_id, r.notice_version, id))[0] ?? null : null;
 }
 
+/* ---------- the offer due date an analysis found, for a notice that states none ---------- */
+
+// The rule, checkable against stored data: the clause names what is handed in (offers, proposals, bids, quotes, responses,
+// submissions) and, in the same sentence, says it is due or must be received, submitted or delivered (either order). "Questions shall be
+// submitted by ..." does not qualify: questions are not the offer.
+const HANDED_IN = "(?:offers?|proposals?|bids?|quot(?:e|ation)s?|responses?|submissions?)";
+export const isOfferDueClause = (quote: string) =>
+  new RegExp(`\\b${HANDED_IN}\\b[^.;]{0,80}\\b(?:due|received|submitted|delivered)\\b|\\bdue\\b[^.;]{0,40}\\b${HANDED_IN}\\b`, "i").test(quote);
+
+export type DraftedDue = { requirement_id: string; deadline: string; page_no: number; filename: string; other_dates: number };
+
+// Per version: the first obligation, in page order, that passes the rule AND is verified, not deleted, not ignored, and carries
+// a verified deadline with a calendar date. other_dates counts further qualifying rows whose deadline differs (a conflict to read).
+export async function draftedDueDates(db: Sql, ws: string, noticeId: string): Promise<Map<number, DraftedDue>> {
+  const rows = await db.all<{ id: string; notice_version: number; quote: string; deadline: string; page_no: number; filename: string }>(
+    `SELECT r.id, r.notice_version, r.quote, r.deadline, r.page_no, d.filename FROM requirements r
+     JOIN documents d ON d.workspace_id = r.workspace_id AND d.id = r.document_id
+     WHERE r.workspace_id = ? AND r.notice_external_id = ? AND r.span_status = 'verified' AND r.change != 'deleted' AND r.ignored_by IS NULL
+       AND r.deadline IS NOT NULL AND r.deadline_status = 'verified' ORDER BY r.notice_version, r.page_no, r.span_start`, ws, noticeId);
+  const out = new Map<number, DraftedDue>();
+  for (const r of rows) {
+    if (!isOfferDueClause(r.quote) || !hasCalendarDate(r.deadline)) continue;
+    const first = out.get(r.notice_version);
+    if (!first) out.set(r.notice_version, { requirement_id: r.id, deadline: r.deadline, page_no: r.page_no, filename: r.filename, other_dates: 0 });
+    else if (first.deadline !== r.deadline) first.other_dates++;
+  }
+  return out;
+}
+
 /* ---------- export snapshot ---------- */
 
 export type Snapshot = Awaited<ReturnType<typeof buildSnapshot>>;
@@ -199,6 +228,8 @@ export async function buildSnapshot(db: Sql, ws: string, noticeId: string, versi
     // A pilot export must not carry the sample's wording, and the sample must never read as live.
     label: ws_kind?.kind === "pilot" ? "Pilot workspace. Drafted with AI assistance, reviewed by the people named." : "Synthetic sample. " + RECORDED_LABEL + ".",
     notice: { id: noticeId, ...notice }, superseded: versions.filter((v) => v.version < version),
+    // Only when the notice states no due date of its own: what the analysis drafted, to be shown as a draft.
+    drafted_due: notice.response_due ? null : (await draftedDueDates(db, ws, noticeId)).get(version) ?? null,
     prepared_for: profile?.legal_name ?? null, created_by: name(by), created_at: at,
     summary: { total: rows.length, approved_facts: count("approved_fact"), open_gaps: count("open_gap"), gaps_without_owner: rows.filter((r) => r.status === "open_gap" && !r.owner).length,
       not_assessed: count("not_assessed"), ignored: count("ignored"), deleted: count("deleted"),
