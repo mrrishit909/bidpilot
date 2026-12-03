@@ -273,6 +273,37 @@ describe("live analysis (SDK mocked)", () => {
   });
 });
 
+describe("offer due date for an upload", () => {
+  it("is taken from a verified obligation that says offers are due, and never from a questions deadline", async () => {
+    const { isOfferDueClause } = await import("./domain");
+    for (const yes of ["Offers are due by 4:00 PM Eastern Time on March 28, 2027.", "Proposals shall be submitted no later than 3:00 PM on December 28, 2026.", "Sealed bids must be received at the Business Office no later than January 6, 2027.", "The due date for quotations is May 2, 2027."])
+      expect(isOfferDueClause(yes), yes).toBe(true);
+    for (const no of ["Questions shall be submitted in writing no later than December 4, 2026.", "The Contractor shall deliver a monthly report by the fifth business day.", "Offers shall remain valid for 120 calendar days."])
+      expect(isOfferDueClause(no), no).toBe(false);
+
+    const p = pilot(); p.withCase();
+    const { cookie } = await p.login();
+    const versions = async () => (await p.call("GET", "/api/notices/N-1", cookie)).json.versions;
+    expect((await versions())[0]).toMatchObject({ requirement_count: 0, drafted_due: null });           // before any analysis
+    const row = (id: string, page: number, quote: string, deadline: string | null, status = "verified") => p.raw.prepare(
+      `INSERT INTO requirements (workspace_id, id, notice_external_id, notice_version, document_id, page_no, span_start, span_end, span_status, quote, obligation, classification, origin, deadline, deadline_status)
+       VALUES ('pw1', ?, 'N-1', 1, 'd1', ?, 0, 10, ?, ?, 'o', 'mandatory', 'model', ?, ?)`).run(id, page, status, quote, deadline, deadline ? "verified" : null);
+    row("Q-1", 1, "Questions shall be submitted in writing no later than March 10, 2027.", "March 10, 2027");
+    row("Q-2", 1, "Offers shall remain valid for 120 calendar days.", "120 calendar days");
+    row("Q-3", 2, "Offers are due by 2:00 PM on April 9, 2027.", "2:00 PM on April 9, 2027", "not_found");  // not verified: cannot be the due date
+    expect((await versions())[0].drafted_due).toBeNull();
+    row("Q-4", 1, "Offers are due by 4:00 PM Eastern Time on March 28, 2027.", "4:00 PM Eastern Time on March 28, 2027");
+    row("Q-5", 2, "Proposals must be received by 4:00 PM on March 30, 2027.", "4:00 PM on March 30, 2027");
+    expect((await versions())[0].drafted_due).toEqual({ requirement_id: "Q-4", deadline: "4:00 PM Eastern Time on March 28, 2027", page_no: 1, filename: "sol.pdf", other_dates: 1 });
+    // An export of this notice carries the same draft, marked as one.
+    await p.call("POST", "/api/exports", cookie, { idempotency_key: "upload-export-1", notice_id: "N-1", version: 1 });
+    p.raw.exec("UPDATE notices SET response_due = NULL WHERE workspace_id = 'pw1'");
+    await p.call("POST", "/api/exports", cookie, { idempotency_key: "upload-export-2", notice_id: "N-1", version: 1 });
+    expect((await p.call("GET", "/api/exports/upload-export-1", cookie)).json.snapshot.drafted_due).toBeNull();   // the notice stated its own date
+    expect((await p.call("GET", "/api/exports/upload-export-2", cookie)).json.snapshot.drafted_due).toMatchObject({ requirement_id: "Q-4", page_no: 1 });
+  });
+});
+
 describe("matching rules", () => {
   const ev = (id: string, title: string, body: string, valid_to_date: string | null = null): Ev => ({ id, kind: "record", title, holder: null, body, valid_to_date });
   it("offers at most three candidates, by shared terms, and none when nothing is shared", () => {

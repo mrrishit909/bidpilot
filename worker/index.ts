@@ -8,7 +8,7 @@ import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./
 import { EXTRACT_SYSTEM, Extraction, PROMPT_VERSION, checkExtraction, extractUser } from "./analyze";
 import { MATCH_PROMPT_VERSION, MATCH_SYSTEM, Matching, candidatesFor, judgeAssessment, matchUser, type Todo } from "./match";
 import { PaidCallRefused, meteredClaude, pricesStale } from "./meter";
-import { EXTRACT_MAX_TOKENS, MATCH_MAX_TOKENS, dueAsWritten, failureCode, RECORDED_LABEL, buildSnapshot, findRequirement, getJob, listRequirements, recordedFor, runJob, seedDemo, snapshotCsv, wipeWorkspace, type Snapshot, type Sql } from "./domain";
+import { EXTRACT_MAX_TOKENS, MATCH_MAX_TOKENS, dueAsWritten, failureCode, RECORDED_LABEL, buildSnapshot, draftedDueDates, findRequirement, getJob, listRequirements, recordedFor, runJob, seedDemo, snapshotCsv, wipeWorkspace, type Snapshot, type Sql } from "./domain";
 
 type Env = { ADMIN_TOKEN?: string; DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
 type Who = Session & { name: string; db: Sql };
@@ -355,7 +355,9 @@ app.get("/api/notices/:id", async (c) => {
   const unreadable_pages = await s.db.all(
     `SELECT u.document_id, u.page_no, d.filename, d.page_count, d.notice_version FROM unreadable_pages u JOIN documents d ON d.workspace_id = u.workspace_id AND d.id = u.document_id
      WHERE u.workspace_id = ? AND d.notice_external_id = ? ORDER BY d.notice_version, u.document_id, u.page_no`, s.ws, id);
-  return c.json({ id, versions: versions.map((v) => ({ ...v, recorded_available: recordedFor(id, v.version) })), documents, unreadable_pages, jobs, company, analysis_mode: mode(c) });
+  // For a notice that states no due date of its own (an upload): the offer due date the analysis drafted, if it found one.
+  const drafted = await draftedDueDates(s.db, s.ws, id);
+  return c.json({ id, versions: versions.map((v) => ({ ...v, recorded_available: recordedFor(id, v.version), drafted_due: drafted.get(v.version) ?? null })), documents, unreadable_pages, jobs, company, analysis_mode: mode(c) });
 });
 
 app.get("/api/notices/:id/versions/:v/requirements", async (c) => {

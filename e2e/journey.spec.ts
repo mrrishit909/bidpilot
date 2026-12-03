@@ -415,6 +415,41 @@ test("pilot: sign in with an invite code, upload a PDF, see why live analysis is
   expect(p1.text.replace(/\s+/g, " ")).toContain("The Offeror shall provide a Help Desk Manager holding a current ITIL 4 Foundation certificate.");
   expect((await page.request.get(`/api/documents/${detail.documents[0].id}/file`)).headers()["content-type"]).toBe("application/pdf");
 
+  // An uploaded document in a pilot workspace: nothing calls it a sample, missing fields leave no gaps, and the due box says where it stands.
+  const head = page.locator(".d-head");
+  const checkHead = async (dueText: RegExp) => {
+    await expect(page.locator("main")).not.toContainText(/synthetic/i);
+    await expect(page.locator("main")).not.toContainText("never");
+    await expect(page.locator("main")).not.toContainText("· ·");
+    await expect(head.locator(".due")).toContainText(dueText);
+    await expect(head.locator(".due")).not.toContainText("No date stated");
+  };
+  await expect(head.locator(".eyebrow")).toHaveText("Procurement dossier");
+  await expect(head.locator(".meta")).toHaveText(`${noticeId} · prepared for Harbourline IT Services (test)`);
+  await expect(page.getByRole("button", { name: "Original (current)", exact: true })).toBeVisible();        // no issue date: the clause is left out
+  await checkHead(/Not yet analyzed/);
+  // What a live analysis would store for the clause "Offers are due by ...": written straight into the test database (no model here).
+  const sql = `INSERT INTO requirements (workspace_id, id, notice_external_id, notice_version, document_id, page_no, span_start, span_end, span_status, quote, obligation, classification, origin, model, prompt_version, run_id, deadline, deadline_status)
+    VALUES ('${ws}', 'V1-001', '${noticeId}', 1, '${detail.documents[0].id}', 1, ${p1.text.indexOf("Offers are due")}, ${p1.text.indexOf("Offers are due") + "Offers are due by 4:00 PM Eastern Time on March 28, 2027.".length}, 'verified',
+      'Offers are due by 4:00 PM Eastern Time on March 28, 2027.', 'Offers due March 28, 2027', 'mandatory', 'model', 'test', 'extract-v3', 'test', '4:00 PM Eastern Time on March 28, 2027', 'verified')`;
+  execFileSync("npx", ["wrangler", "d1", "execute", "bidpilot", "--local", "--persist-to", ".wrangler/e2e", "--yes", "--command", sql], { encoding: "utf8" });
+  await page.reload();
+  await checkHead(/Offers due, as drafted\s*4:00 PM Eastern Time on March 28, 2027\s*Drafted from page 1 by the analysis, not yet confirmed by a person\./);
+  await head.getByRole("button", { name: "Open V1-001" }).click();
+  await expect(side(page).locator(".cite")).toContainText("Original, issue date not given");
+  await expect(side(page).locator("mark")).toContainText("Offers are due by 4:00 PM Eastern Time on March 28, 2027.");
+  await expect(side(page).locator(".page .run")).not.toContainText("synthetic");
+  // The same at phone width.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/dossier?notice=${noticeId}`);
+  await checkHead(/Due \(drafted\)\s*4:00 PM Eastern Time on March 28, 2027/);
+  await expect(page.getByRole("button", { name: "Original (current)", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('tr[data-id="V1-001"] td').first().click();
+  await expect(page.getByRole("dialog").locator(".cite")).toContainText("issue date not given");
+  await page.getByRole("button", { name: "Back to matrix" }).click();
+  await page.locator(".menu summary").click();
+
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/$/);
   expect((await page.request.get("/api/session")).status()).toBe(401);

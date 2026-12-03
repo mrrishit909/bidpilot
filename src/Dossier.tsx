@@ -1,6 +1,6 @@
 // The procurement dossier: a keyboard grid of obligations beside the source page each one came from.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ApiError, api, fmtDate, fmtDue, fmtStamp, newKey, useApi, useMedia, versionName, type Job, type NoticeVersion, type Requirement } from "./api";
+import { ApiError, api, dotted, issued, fmtDate, fmtDue, fmtStamp, newKey, useApi, useMedia, versionName, type Job, type NoticeVersion, type Requirement } from "./api";
 import { diffWords, runs } from "./diff";
 import { Failure, navigate, useApp } from "./main";
 import { Upload } from "./Pilot";
@@ -198,11 +198,19 @@ export function Dossier({ url }: { url: URL }) {
       <div className="matrix wrap">
         <div className="d-head">
           <div>
-            <p className="eyebrow ph-hide">Procurement dossier · synthetic sample</p>
+            <p className="eyebrow ph-hide">{pilot ? "Procurement dossier" : "Procurement dossier · synthetic sample"}</p>
             <h1 tabIndex={-1}>{version.title}</h1>
-            <p className="meta ph-hide">{d.id} · {version.agency}{d.company ? ` · prepared for ${d.company.legal_name}` : ""}</p>
+            <p className="meta ph-hide">{dotted(d.id, version.agency, d.company && `prepared for ${d.company.legal_name}`)}</p>
           </div>
-          {isCur
+          {!version.response_due
+            // The notice itself states no due date (an upload). Show what the analysis drafted, and say that it is a draft.
+            ? (version.drafted_due
+              ? <p className="due drafted"><span className="lbl">{phone ? "Due (drafted)" : "Offers due, as drafted"}</span><strong>{version.drafted_due.deadline}</strong>
+                  <small>Drafted from page {version.drafted_due.page_no} by the analysis, not yet confirmed by a person.{version.drafted_due.other_dates > 0 ? " Another passage gives a different date: read both." : ""}{" "}
+                    <button className="linkish" onClick={() => openRow(version.drafted_due!.requirement_id, 0)}>Open {version.drafted_due.requirement_id}</button></small></p>
+              : <p className="due drafted"><span className="lbl">{phone ? "Due" : "Offers due"}</span><strong>{version.requirement_count ? "No offer due date found" : "Not yet analyzed"}</strong>
+                  <small className="ph-hide">{version.requirement_count ? "The analysis drafted no obligation that states when offers are due. Read the document for the date." : "This document states no due date of its own. An analysis drafts one from its pages."}</small></p>)
+            : isCur
             ? <p className="due"><span className="lbl">{phone ? "Due" : "Offers due"}</span><strong>{due(version)}</strong>
                 {moved && <small><span className="sr">superseded date: </span><del>{due(moved)}</del><span className="ph-hide"> moved by {vName}</span></small>}</p>
             : <p className="due old"><span className="lbl">{phone ? "Was due" : "Offers were due (superseded)"}</span><strong><del>{due(version)}</del></strong>
@@ -214,7 +222,7 @@ export function Dossier({ url }: { url: URL }) {
           <ol className="vers" aria-label="Version history">
             {d.versions.map((v) => (
               <li key={v.version}><button aria-current={v.version === version.version ? "true" : undefined} onClick={() => { setChg(""); setEvf(""); setJobMsg(""); setParam("v", v.is_current ? null : String(v.version), false); }}>
-                {versionName(v)}<span className="vd">, {fmtDate(v.posted_date)}</span>{v.is_current ? " (current)" : ""}</button></li>
+                {versionName(v)}{v.posted_date && <span className="vd">, {fmtDate(v.posted_date)}</span>}{v.is_current ? " (current)" : ""}</button></li>
             ))}
           </ol>
           <div className="filters">
@@ -304,8 +312,8 @@ export function Dossier({ url }: { url: URL }) {
             <ol>{notices.data.awards.map((o) => <li key={o.external_id}><b>{o.external_id}</b> {o.title}. {o.agency}. Awarded {fmtDate(o.posted_date)}.</li>)}</ol>
             <h3>Sources</h3>
             <ol>{notices.data.refresh.map((r) => (
-              <li key={r.source}><b>{r.source}</b> {r.last_error ? <><span className="tag e-gap">Refresh failed</span> {fmtDate(r.last_attempt_at)}: {r.last_error} Showing data from {fmtDate(r.last_ok_at)}.</>
-                : r.last_ok_at ? <>Fresh as of {fmtDate(r.last_ok_at)}.</> : <><span className="tag">Not connected</span> No refresh has run. This build ships a committed synthetic snapshot instead.</>}</li>
+              <li key={r.source}><b>{r.source}</b> {r.last_error ? <><span className="tag e-gap">Refresh failed</span> {fmtDate(r.last_attempt_at, "never")}: {r.last_error} Showing data from {fmtDate(r.last_ok_at, "never")}.</>
+                : r.last_ok_at ? <>Fresh as of {fmtDate(r.last_ok_at, "never")}.</> : <><span className="tag">Not connected</span> No refresh has run. This build ships a committed synthetic snapshot instead.</>}</li>
             ))}</ol>
           </>}
         </details>
@@ -407,14 +415,14 @@ function Viewer({ r, versions, rowCurrent, busy, stat, name, onAssign, onReview,
       </div>
       {page.error ? <div className="warn" role="alert"><b>The source page did not load.</b> {page.error.message} <button className="btn quiet" onClick={() => void page.reload()}>Try again</button></div>
         : !p ? <p className="loading" aria-busy="true">Loading the source page</p> : <>
-        <p className="cite"><span className={superseded ? "old" : undefined}>{vName}, issued {fmtDate(p.posted_date)}{superseded ? " (superseded)" : ""}</span><span>Page {p.page_no} of {p.page_count}</span></p>
+        <p className="cite"><span className={superseded ? "old" : undefined}>{vName}, {issued(p.posted_date)}{superseded ? " (superseded)" : ""}</span><span>Page {p.page_no} of {p.page_count}</span></p>
         {!old && r.conflicts.map((c) => <p key={c.id} className="warn"><b>Conflict flagged with {c.id}.</b> {c.reason} The two passages cannot both be followed. Read both before relying on either; nothing has been resolved for you.</p>)}
         {!old && r.span_count > 1 && <p className="note">This wording appears {r.span_count} times on the page. The first occurrence is highlighted.</p>}
         {p.unreadable === 1 && <p className="warn"><b>This page could not be read.</b> Review it by hand before relying on anything drafted from it.</p>}
         {!old && r.span_status !== "verified" && <p className="warn"><b>Passage not verified.</b> {r.span_status === "ambiguous" ? "The quoted wording appears more than once on this page" : "The quoted wording could not be matched to the text of this page"}
           {p.text_quality !== "text" ? " (low-confidence scan)" : ""}, so nothing is highlighted and the row is marked uncertain. Quoted as: "{r.quote}" Read the page before relying on this row.</p>}
         <div ref={box} className={"page" + (p.text_quality !== "text" ? " scan" : "")} role="region" tabIndex={0} aria-label={`${vName}, page ${p.page_no} of ${p.page_count}, full page text`}>
-          <p className="run"><span>{r.notice_id} · {vName}</span><span>{p.filename} · synthetic</span></p>
+          <p className="run"><span>{r.notice_id} · {vName}</span><span>{dotted(p.filename, session!.workspace.kind !== "pilot" && "synthetic")}</span></p>
           <PageText text={p.text} span={mark} gone={superseded} />
           <p className="foot">Page {p.page_no} of {p.page_count}</p>
         </div>

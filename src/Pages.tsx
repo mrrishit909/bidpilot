@@ -1,6 +1,6 @@
 // Evidence library, review queue, export, usage, the printable brief and the 404.
 import { useRef, useState } from "react";
-import { ApiError, api, fmtDate, fmtDue, fmtStamp, newKey, useApi, usd, versionName, type Job, type Loaded, type Requirement, type Snapshot } from "./api";
+import { ApiError, api, dotted, issued, fmtDate, fmtDue, fmtStamp, newKey, useApi, usd, versionName, type Job, type Loaded, type Requirement, type Snapshot } from "./api";
 import { Failure, Link, useApp } from "./main";
 import { EvidenceForm } from "./Pilot";
 
@@ -213,7 +213,9 @@ function BriefView({ s, bar }: { s: NonNullable<Snapshot>; bar: React.ReactNode 
   const src = (r: (typeof s.rows)[number]) => <small>Source: {r.id} · {r.source_document}, page {r.page_no} of {r.page_count}{r.passage_verified ? "" : " · passage not verified"}</small>;
   // At most five lines: what a proposal lead needs before reading further.
   const sum = [
-    `Offers due ${fmtDue(n.response_due, n.response_due_tz, n.response_due_has_time)}${prior ? `, moved from ${fmtDue(prior.response_due, prior.response_due_tz, prior.response_due_has_time)} by ${versionName(n)}` : ""}.`,
+    !n.response_due && s.drafted_due ? `Offers due, as drafted from page ${s.drafted_due.page_no} and not yet confirmed by a person: ${s.drafted_due.deadline}.`
+      : !n.response_due ? "Offer due date: not stated in the notice and not found by the analysis."
+      : `Offers due ${fmtDue(n.response_due, n.response_due_tz, n.response_due_has_time)}${prior ? `, moved from ${fmtDue(prior.response_due, prior.response_due_tz, prior.response_due_has_time)} by ${versionName(n)}` : ""}.`,
     `${s.summary.approved_facts} of ${s.summary.total} obligations have reviewer-approved evidence.`,
     `${s.summary.open_gaps} open gaps, ${s.summary.gaps_without_owner} with no owner.`,
     `${s.summary.changed_or_new} obligations were changed or added by amendment, ${s.summary.deleted} deleted.`,
@@ -234,7 +236,7 @@ function BriefView({ s, bar }: { s: NonNullable<Snapshot>; bar: React.ReactNode 
         <tbody><tr><td>
           <p className="eyebrow">Bid brief · {s.label}</p>
           <h1 tabIndex={-1}>{n.title}</h1>
-          <p className="note">{n.id} · {n.agency} · {versionName(n)}, issued {fmtDate(n.posted_date)}{s.prepared_for ? ` · prepared for ${s.prepared_for}` : ""}</p>
+          <p className="note">{dotted(n.id, n.agency, `${versionName(n)}, ${issued(n.posted_date)}`, s.prepared_for && `prepared for ${s.prepared_for}`)}</p>
           <p className="note">Snapshot taken {fmtStamp(s.created_at)} by {s.created_by}. Later decisions do not change this document. This brief supports a decision to bid; it does not submit anything.</p>
           <ul className="sum" aria-label="Summary">{sum.map((t) => <li key={t}>{t}</li>)}</ul>
           {section(`Approved facts (${of("approved_fact").length})`, ["Requirement", "Evidence", "Approved by"],

@@ -74,6 +74,7 @@ const COUNTED_PERIOD = new RegExp(`\\b${COUNT}\\b(?:\\s*\\(\\d+\\))?\\s+${QUALIF
 const LOOK_BACK = new RegExp(`\\b(?:past|last|preceding|previous|prior)\\s+(?:${COUNT}\\s+)?(?:\\(\\d+\\)\\s+)?${QUALIFIER}(?:day|week|month|year)s?\\b`, "i");
 // "within the twelve (12) months before the due date" is a window that says how old something may be, not a point to act by.
 const WINDOW_BEFORE = new RegExp(`\\bwithin\\s+(?:the\\s+)?${COUNT}(?:\\s*\\(\\d+\\))?\\s+${QUALIFIER}(?:day|week|month|year)s?\\s+(?:before|preceding|prior\\s+to)\\b`, "i");
+export const hasCalendarDate = (text: string) => CALENDAR_DATE.test(normalize(text).text);
 export function isDeadline(text: string): boolean {
   const t = normalize(text).text;
   return CALENDAR_DATE.test(t) || (COUNTED_PERIOD.test(t) && !LOOK_BACK.test(t) && !WINDOW_BEFORE.test(t));
