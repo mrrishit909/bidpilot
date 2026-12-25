@@ -2,6 +2,8 @@
 
 A workspace for a small IT services contractor deciding whether to keep staff on a bid after an amendment lands. It lists every obligation in a solicitation with the page it came from, marks what an amendment changed, added or deleted, shows whether the company file supports each one, and exports a reviewed compliance matrix and a printable bid brief. It never submits an offer.
 
+Try the walkthrough in your browser (synthetic data, no sign-in, nothing is sent): https://mrrishit909.github.io/bidpilot/
+
 This build is a thin working journey in **fixture mode**. All data is synthetic: the agency, the solicitation, the vendor and every person named are fictional.
 
 ## Quick start (demo mode, no accounts, no API key)
