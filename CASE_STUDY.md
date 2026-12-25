@@ -52,6 +52,6 @@ Not measured, and so not claimed: time from document receipt to a reviewed matri
 - `npm install && npm run preview`, then open http://localhost:8787.
 - The walkthrough at `/walkthrough/` takes two minutes and needs no account.
 - Example output: `examples/bid-matrix-NRTA-SYN-26-0042.csv` and `examples/bid-brief-NRTA-SYN-26-0042.pdf`.
-- The Claude Code skill `review-amended-clause` does the clause review inside Claude Code with no API key.
+- A dependency-free script (`tools/review-amended-clause/diff.mjs`) shows the word-level change in a clause and checks quotes verbatim, with no API key.
 
 Limits are listed in `LIMITATIONS.md`.

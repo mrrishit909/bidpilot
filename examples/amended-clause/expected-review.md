@@ -1,6 +1,6 @@
 # Expected review (synthetic input, hand-checked)
 
-This file was written by hand to show the shape and content the skill should produce for the files in this folder. It is not model output. Every quote below was checked with `diff.mjs --verify`.
+This file was written by hand to show the shape and content a clause review should have for the files in this folder. It is not model output. Every quote below was checked with `diff.mjs --verify`.
 
 ## What changed
 

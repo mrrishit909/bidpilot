@@ -32,7 +32,7 @@ Fonts are self-hosted. The app makes no third-party requests.
 | `public/favicon.svg` | Drawn for this project | Project's own | 320 bytes |
 | `walkthrough/standalone.html` | Written for this project; its sample text is a subset of the synthetic case | Project's own | 17,752 bytes |
 | `examples/bid-matrix-NRTA-SYN-26-0042.csv`, `examples/bid-brief-NRTA-SYN-26-0042.pdf` | Exported from the local demo after three approvals and one assignment | Project's own; synthetic | 9,265 and 55,774 bytes |
-| `examples/amended-clause/*` | Input and hand-checked expected output for the Claude Code skill; clause text from the synthetic case | Project's own; synthetic | 4,720 bytes in total |
+| `examples/amended-clause/*` | Input and hand-checked expected output for the clause review; clause text from the synthetic case | Project's own; synthetic | 4,720 bytes in total |
 | `evidence/*.png`, `evidence/*.pdf` | Screenshots and PDFs of the local build, produced by `e2e/evidence.spec.ts` | Project's own | varies |
 
 There are no photographs, illustrations, logos, icons from a library, or stock assets.
